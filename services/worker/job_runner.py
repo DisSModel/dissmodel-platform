@@ -12,6 +12,7 @@ import importlib
 import os
 import pkgutil
 import posixpath
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -123,6 +124,94 @@ def restore_parameters(record, originals: dict) -> None:
     record.parameters.update(originals)
 
 
+RASTER_SUFFIXES = (".tif", ".tiff")
+
+
+def _band_names(ds, band_map: dict | None) -> tuple[list[str], list[str]]:
+    """
+    Names the platform gives the bands of an input GeoTIFF, and where each
+    came from.
+
+    dissmodel reads a band's name from its ``name`` tag and falls back to
+    ``band_<i>``. DisSCube (and most GIS tools) write the name as the band
+    description and, in DisSCube's case, the ``VARIABLE`` tag, so its cubes
+    reached the model as band_1, band_2... Here the name is the ``name``
+    tag, else the description, else ``VARIABLE``, else ``band_<i>``; then
+    ``band_map`` (model name -> dataset name) renames.
+    """
+    inverse = {str(v): str(k) for k, v in (band_map or {}).items()}
+    names, sources = [], []
+    for i in range(1, ds.count + 1):
+        tags = ds.tags(i)
+        desc = ds.descriptions[i - 1]
+        for source, value in (("name", tags.get("name")), ("description", desc),
+                              ("VARIABLE", tags.get("VARIABLE")), ("position", f"band_{i}")):
+            if value:
+                break
+        if value in inverse:
+            value, source = inverse[value], "band_map"
+        names.append(str(value))
+        sources.append(source)
+    return names, sources
+
+
+def normalize_raster_input(record, workdir: str) -> dict | None:
+    """
+    Give every band of a GeoTIFF input a ``name`` tag the executors read.
+
+    When all bands already have one and ``band_map`` renames nothing, the
+    input is used as is and None is returned. Otherwise a copy with the
+    tags set (pixels untouched) is written to ``workdir`` and
+    ``record.source.uri`` points to it during the run. Returns what
+    ``restore_input`` needs to put the original URI and checksum back.
+    """
+    uri = record.source.uri or ""
+    if not uri.lower().endswith(RASTER_SUFFIXES):
+        return None
+
+    import rasterio
+    from dissmodel.io._utils import resolve_uri, sha256_file
+
+    if uri.startswith(("s3://", "http://", "https://")):
+        content, original_sha = resolve_uri(uri)
+        local = Path(workdir) / ("input__" + posixpath.basename(uri))
+        local.write_bytes(content)
+    else:
+        local = Path(uri)
+        original_sha = sha256_file(uri)
+
+    with rasterio.open(local) as ds:
+        names, sources = _band_names(ds, record.band_map)
+    if all(src == "name" for src in sources):
+        return None
+
+    copy = Path(workdir) / ("named__" + posixpath.basename(uri))
+    if copy != local:
+        shutil.copyfile(local, copy)
+    with rasterio.open(copy, "r+") as ds:
+        for i, name in enumerate(names, start=1):
+            ds.update_tags(i, name=name)
+            if not ds.descriptions[i - 1]:
+                ds.set_band_description(i, name)
+
+    record.metrics["input_bands"] = {
+        "names": names,
+        "from": sources,
+        "named_copy_sha256": sha256_file(str(copy)),
+    }
+    record.add_log("Input band names: " + ", ".join(f"{n} ({s})" for n, s in zip(names, sources)))
+    saved = {"uri": uri, "sha256": original_sha}
+    record.source.uri = str(copy)
+    return saved
+
+
+def restore_input(record, saved: dict | None) -> None:
+    """The record names the file the user gave, with its checksum, not the copy."""
+    if saved:
+        record.source.uri = saved["uri"]
+        record.source.checksum = saved["sha256"]
+
+
 def _phase_writer():
     """
     ``on_phase`` callback that writes the current phase to
@@ -168,10 +257,12 @@ def main(record_path: str) -> None:
         # metrics["environment"] and peak_rss_mb are recorded by execute_lifecycle (dissmodel>=0.7).
         with tempfile.TemporaryDirectory(prefix="dissmodel-aux-") as workdir:
             originals = stage_aux_inputs(record, workdir)
+            saved_input = normalize_raster_input(record, workdir)
             try:
                 record, timings = execute_lifecycle(executor, record, on_phase=_phase_writer())
             finally:
                 restore_parameters(record, originals)
+                restore_input(record, saved_input)
 
         base_dir      = artifact_dir(record.output_path)
         short_id      = record.experiment_id[:8]

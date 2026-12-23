@@ -80,3 +80,26 @@ class ToySleepExecutor(ModelExecutor):
         record.output_path = uri
         record.status = "completed"
         return record
+
+
+class ToyBandsExecutor(ModelExecutor):
+    """Loads a GeoTIFF with dissmodel and records the band names it got."""
+
+    name = "toy_bands"
+
+    def load(self, record):
+        from dissmodel.io import load_dataset
+
+        (backend, _meta), checksum = load_dataset(record.source.uri, fmt="raster")
+        record.source.checksum = checksum
+        return backend
+
+    def run(self, data, record):
+        record.metrics["bands_seen"] = sorted(data.arrays)
+        return np.zeros(1)
+
+    def save(self, result, record):
+        uri = record.output_path
+        record.artifacts["output"] = write_bytes(result.tobytes(), uri)
+        record.status = "completed"
+        return record

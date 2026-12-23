@@ -34,6 +34,13 @@ class = "toy_sleep"
 executor_module = "worker.tests.toy_executors"
 output_suffix = ".bin"
 """,
+    "toy_bands": """
+[model]
+name = "toy_bands"
+class = "toy_bands"
+executor_module = "worker.tests.toy_executors"
+output_suffix = ".bin"
+""",
     "toy_tiff": """
 [model]
 name = "toy_tiff"

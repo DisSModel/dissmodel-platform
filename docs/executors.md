@@ -110,4 +110,6 @@ A model expects its input columns or bands under fixed names. When a dataset use
 }
 ```
 
-Keys are the names the model uses; values are the names in the dataset. `column_map` is for vector inputs and `band_map` for GeoTIFF bands. Both are stored in the record and passed to the executor; **applying them is up to the executor**. DisSLUCC 0.5.0 applies `column_map` to vector inputs and ignores `band_map`. When the dataset already uses the model's names, leave the maps out.
+Keys are the names the model uses; values are the names in the dataset. `column_map` is for vector inputs and `band_map` for GeoTIFF bands. Both are stored in the record and passed to the executor; **applying them is up to the executor**. DisSLUCC 0.6.0 applies `column_map` to vector inputs.
+
+For a GeoTIFF input the platform applies `band_map` itself. Executors that load with dissmodel name each band by its `name` tag (else `band_<i>`); before the run the worker gives every band a `name`: the existing tag, else the band description, else the `VARIABLE` tag (what DisSCube's export writes), else `band_<i>`, and then renames by `band_map`. When something had to change, the executor reads a copy with the tags set (pixels untouched), `metrics['input_bands']` says where each name came from, and `source.uri` and `source.checksum` stay those of your file. So a GeoTIFF exported by DisSCube can be sent as is. When the dataset already uses the model's names, leave the maps out.

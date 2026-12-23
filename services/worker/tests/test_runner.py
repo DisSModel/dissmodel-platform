@@ -482,3 +482,52 @@ def test_reproduction_flags_changed_aux_inputs():
     assert worker_mod.aux_inputs_changed(a, b) == ["d"]
     assert worker_mod.aux_inputs_changed(a, a) == []
     assert worker_mod.aux_inputs_changed(ExperimentRecord(model_name="m"), b) is None
+
+
+# ── GeoTIFF band names (disscube → model) ─────────────────────────────────────
+
+def _cube_like_tiff(path, names, *, descriptions=True, variable=True, name_tag=False):
+    """GeoTIFF written the way disscube's export does: description + VARIABLE tag."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    with rasterio.open(path, "w", driver="GTiff", height=4, width=4, count=len(names),
+                       dtype="float64", crs="EPSG:4326", transform=from_origin(0, 4, 1, 1)) as dst:
+        for i, name in enumerate(names, start=1):
+            dst.write(np.full((4, 4), float(i)), i)
+            if descriptions:
+                dst.set_band_description(i, name)
+            if variable:
+                dst.update_tags(i, VARIABLE=name)
+            if name_tag:
+                dst.update_tags(i, name=name)
+    return str(path)
+
+
+def test_cube_band_descriptions_reach_the_model(platform_env, tmp_path):
+    import hashlib
+
+    tif = _cube_like_tiff(tmp_path / "cube.tif", ["f", "d", "mask"])
+    record = run_experiment(build_record(JobRequest(model_name="toy_bands", input_dataset=tif)))
+    assert record.status == "completed"
+    assert record.metrics["bands_seen"] == ["d", "f", "mask"]
+    assert record.metrics["input_bands"]["from"] == ["description"] * 3
+    # The record names the user's file and its checksum, not the named copy.
+    assert record.source.uri == tif
+    assert record.source.checksum == hashlib.sha256(open(tif, "rb").read()).hexdigest()  # noqa: SIM115
+
+
+def test_variable_tag_and_band_map(platform_env, tmp_path):
+    tif = _cube_like_tiff(tmp_path / "v.tif", ["forest", "defor"], descriptions=False)
+    req = JobRequest(model_name="toy_bands", input_dataset=tif, band_map={"f": "forest", "d": "defor"})
+    record = run_experiment(build_record(req))
+    assert record.metrics["bands_seen"] == ["d", "f"]
+    assert record.metrics["input_bands"]["from"] == ["band_map", "band_map"]
+
+
+def test_named_tiff_is_used_as_is(platform_env, tmp_path):
+    tif = _cube_like_tiff(tmp_path / "n.tif", ["f", "d"], name_tag=True)
+    record = run_experiment(build_record(JobRequest(model_name="toy_bands", input_dataset=tif)))
+    assert record.metrics["bands_seen"] == ["d", "f"]
+    assert "input_bands" not in record.metrics
