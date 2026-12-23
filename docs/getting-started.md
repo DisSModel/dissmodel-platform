@@ -53,6 +53,8 @@ curl -sLo data/inputs/examples_demand_lab1.csv "$base/examples_demand_lab1.csv"
 
 Inputs can also live in MinIO (`s3://dissmodel-inputs/...`) or at a public URL; see [Input and output data](data.md).
 
+Files besides the main input, such as the demand table (`demand_csv`), go in the same places: in `./data/inputs`, or uploaded with `POST /data/upload` and passed as their `s3://` URI. The worker downloads `s3://` parameters before the run and records the SHA-256 of every file parameter in `metrics['aux_inputs']` ([Auxiliary files](data.md#auxiliary-files-demand_csv-and-others)).
+
 ## 5. Run the first job
 
 The quickest way is the example script, which uses only the Python standard library:
@@ -96,6 +98,11 @@ curl -s -H "X-API-Key: $KEY" http://localhost:8000/experiments/<experiment_id>
 curl -s -X POST -H "X-API-Key: $KEY" http://localhost:8000/experiments/<experiment_id>/reproduce
 ```
 
+!!! warning "Specs copied from DisSLUCC: remove the `package` line"
+    The TOML files in DisSLUCC's `examples/dissmodel-configs/` (and in workflows such as Open LUCC) have a `package = ...` line. An inline job may not install packages, so the API answers 400 for them. Remove the line: DisSLUCC 0.6.0 is already in the worker, and the version that ran is recorded in `metrics['environment']`. A spec registered in the configs repository may keep `package`, pinned to one version.
+
+While a job runs, `GET /experiments/<id>` shows `status: running`, `metrics.started_at`, `metrics.worker` and `metrics.phase` (`validate`, `load`, `run`, `save`). `DELETE /job/<id>` cancels it, queued or running. A job that runs longer than `DISSMODEL_JOB_TIMEOUT` (default 24 h) is stopped and marked failed.
+
 ## 6. Where the results are
 
 Each run writes to its own folder, `s3://dissmodel-outputs/experiments/<experiment_id>/`:
@@ -105,6 +112,7 @@ Each run writes to its own folder, `s3://dissmodel-outputs/experiments/<experime
 | `output.tif` | the model output |
 | `<id8>.record.json` | the `ExperimentRecord` at the end of the run |
 | `profiling_<id8>.md` | time spent in validate, load, run and save |
+| `output_qgis.tif`, `output_qgis.qml` | a copy of a GeoTIFF output for QGIS (band names, tiles, overviews) and its style; open the `.tif` and QGIS applies the style |
 
 Browse them in the MinIO console, or get a temporary download link:
 
@@ -114,6 +122,20 @@ curl -s -H "X-API-Key: $KEY" \
 ```
 
 To write outputs to the host instead, set `DISSMODEL_OUTPUT_ROOT=/data/outputs/experiments` in `.env`; they then appear under `./data/outputs/experiments/`.
+
+## 6a. Reproduce a record on your own computer
+
+The record is enough to repeat a run without the platform. Install the versions in `metrics.environment.packages`, get the record JSON (`<id8>.record.json` in the run's folder) and the input files, and point the record at your copies:
+
+```bash
+pip install dissmodel==0.7.0 disslucc==0.6.0
+# in a copy of the record: source.uri, the file parameters (demand_csv, ...) and
+# output_path set to the paths of the files on your computer
+dissmodel verify   record.json                 # the output matches output_sha256
+dissmodel reproduce record.json --output out.tif   # runs again and compares: identical / differs
+```
+
+`dissmodel reproduce` reads `s3://` URIs only with the MinIO credentials in `MINIO_ENDPOINT`, `MINIO_ACCESS_KEY` and `MINIO_SECRET_KEY`; DisSLUCC reads `demand_csv` from a local path only, so download it first.
 
 ## 7. Register the model
 

@@ -50,12 +50,19 @@ Read from `.env` by Compose. `.env.example` lists them all with their defaults; 
 | `CONFIGS_REPO`, `CONFIGS_BRANCH`, `CONFIGS_SYNC_INTERVAL` | `configs-sync` | empty, `main`, 900 s |
 | `DISSMODEL_OUTPUT_ROOT` | API (sets each record's `output_path`) | `s3://dissmodel-outputs/experiments` |
 | `DISSMODEL_LOG_LEVEL` | API, worker | `INFO` |
+| `DISSMODEL_WORKERS` | Compose: number of worker containers | 1 |
+| `DISSMODEL_JOB_TIMEOUT` | worker: seconds a job may run (0 = no limit) | 86400 |
+| `DISSMODEL_JOB_MAX_MEMORY_MB` | worker: address space of a job (0 = no limit) | 0 |
+| `DISSMODEL_PACKAGE_CONSTRAINTS` | worker: pin the image's versions when installing `package` (0 = off) | on |
+| `DISSMODEL_QGIS_COPY` | worker: write `output_qgis.tif`/`.qml` next to GeoTIFF outputs (0 = off) | on |
+| `DISSMODEL_CUBE_FILE_ROOTS` | worker: folders that `disscube_pipeline` file sources may read | `/data/inputs` |
+| `DISSCUBE_CACHE_DIR` | worker: cache of the sources DisSCube downloads | `~/.cache/disscube` |
 
-Set inside the Compose files: `CONFIGS_PATH` (`/configs`). The code also reads `REDIS_PASSWORD`, `WORKER_ID` and `MINIO_SECURE`. Leave `MINIO_SECURE` unset unless MinIO is served over TLS: `dissmodel` 0.7.0 treats any non-empty value, including `false`, as true.
+Set inside the Compose files: `CONFIGS_PATH` (`/configs`). The code also reads `REDIS_PASSWORD`, `WORKER_ID` (default: the container's host name, unique per worker) and `MINIO_SECURE`. Leave `MINIO_SECURE` unset unless MinIO is served over TLS: `dissmodel` 0.7.0 treats any non-empty value, including `false`, as true.
 
 ## Resources
 
-The development stack limits each worker to 2 CPUs and 4 GB of memory (`deploy.resources`). A job that needs more is usually killed by the kernel and recorded as failed; raise the limit in the Compose file. One worker runs one job at a time; add workers with `--scale worker=N`.
+The development stack limits each worker to 2 CPUs and 4 GB of memory (`deploy.resources`). A job that needs more is usually killed by the kernel and recorded as failed; raise the limit in the Compose file. One worker runs one job at a time; add workers with `DISSMODEL_WORKERS=N` in `.env` (or `--scale worker=N`). A job is removed from the queue only when it ends: if a worker stops in the middle, another worker (or the same one after a restart) puts the job back at the front of its queue within a minute, and its log says so.
 
 ## Updating
 

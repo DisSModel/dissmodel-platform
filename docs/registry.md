@@ -52,8 +52,8 @@ n_steps = 7
 
 Pin `package` to one version (`==` or a full commit hash). A branch name or a range makes the record unable to say which code ran; the platform logs a warning, and the installed version still appears in `metrics['environment']`.
 
-!!! warning "`package` runs `pip install` before every job"
-    pip checks the dependencies of the package every time, even when it is already installed, and can replace `dissmodel` in the worker if the package's metadata asks for another range (for example `disslucc==0.5.0` asks for `dissmodel<0.7.0`, so it would downgrade 0.7.0). For an executor that is already in the worker image, leave `package` out; the version that ran is recorded in `metrics['environment']`.
+!!! note "`package` cannot change the worker"
+    pip runs with a constraints file that pins every distribution already in the worker image. A package may add dependencies, but one that asks for other versions of what is installed (for example `disslucc==0.5.0`, which asks for `dissmodel<0.7.0`) fails the job with pip's explanation instead of downgrading `dissmodel` for every later job. `DISSMODEL_PACKAGE_CONSTRAINTS=0` turns the constraints off. For an executor that is already in the worker image, leave `package` out or pin it to the installed version; the version that ran is recorded in `metrics['environment']`.
 
 ## Parameters
 
