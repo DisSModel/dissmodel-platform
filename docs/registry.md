@@ -80,6 +80,8 @@ A record keeps the commit and the full spec it was created with; a later change 
 
 `POST /submit_job_inline` takes the TOML text in the request instead of a registry name. It is meant for trying out a spec. The record stores the spec and can be reproduced, but `model_commit` is `local-inline`: the spec does not exist in any versioned file. Move it to the registry before producing results to publish.
 
+Inline specs come from anyone with an API key, so by default they may not set `package`, and `executor_module` must be one of `DISSMODEL_INLINE_MODULES` (default `dissmodel,disslucc,disscube,worker.executors`) or below one. A model that needs its own package goes to the registry. `DISSMODEL_INLINE_ALLOW_PACKAGES=1` lifts both limits.
+
 ## Commands
 
 ```bash

@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Brings the platform in line with DisSModel 0.6.6, DisSCube 0.6.0 and DisSLUCC 0.5.0.
 
+### Security
+
+- JupyterLab asks for `JUPYTER_TOKEN`; the production stack published it without a token and redirected `/` to it. `/` now answers a plain page.
+- The production stack refuses to start while `MINIO_ROOT_PASSWORD`, `API_KEYS` or `JUPYTER_TOKEN` is empty, instead of falling back to public values. `.env.example` leaves them empty and `deploy/setup.sh` fills them with random values.
+- The MinIO console is no longer behind nginx; it listens on `127.0.0.1:19001` of the server. In the development stack Redis and MinIO listen on `127.0.0.1` only.
+- Inline specs may not set `model.package`, and their `executor_module` must be in `DISSMODEL_INLINE_MODULES`; the API answers 400 and the worker checks again. `DISSMODEL_INLINE_ALLOW_PACKAGES=1` restores the old behaviour.
+- `GET /download` signs links only for `dissmodel-inputs` and `dissmodel-outputs`, for 1 to `DISSMODEL_DOWNLOAD_MAX_HOURS` hours (default 24).
+- `POST /data/upload` streams the file instead of reading it into memory, stops at `DISSMODEL_UPLOAD_MAX_MB` (default 512) and sanitizes the object name; nginx limits request bodies to 512 MB (except for the MinIO API).
+- API keys are compared in constant time; blank keys and `change-me` are ignored. `/health` no longer returns the exception text.
+- CI jobs run with `permissions: contents: read`.
+
 ### Fixed
 
 - Jobs that finish in under 1 ms no longer fail in the profiling report after writing their output.

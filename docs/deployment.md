@@ -4,15 +4,15 @@ The platform is distributed as two Docker Compose files:
 
 | File | For | Exposes |
 |---|---|---|
-| `docker-compose.yml` | a workstation or a development server | API on 8000, JupyterLab on 8888, MinIO on 19000 (API) and 19001 (console), Redis on 6379 |
-| `docker-compose.prod.yml` | a server behind one port | nginx on port 80 only, with everything under `/dissmodel/` |
+| `docker-compose.yml` | a workstation or a development server | API on 8000, JupyterLab on 8888; MinIO on 19000 (API) and 19001 (console) and Redis on 6379, on 127.0.0.1 only |
+| `docker-compose.prod.yml` | a server behind one port | nginx on port 80, with everything under `/dissmodel/`; MinIO console on 127.0.0.1:19001 |
 
 There are no Kubernetes manifests.
 
 ## Production stack
 
 ```bash
-cp .env.example .env     # replace every "change-me"
+deploy/setup.sh          # creates .env with random secrets, if there is none
 docker compose -f docker-compose.prod.yml up -d --build
 ```
 
@@ -20,25 +20,31 @@ docker compose -f docker-compose.prod.yml up -d --build
 |---|---|
 | `/dissmodel/api/` | API (OpenAPI page at `/dissmodel/api/docs`) |
 | `/dissmodel/jupyter/` | JupyterLab |
-| `/dissmodel/minio/`, `/dissmodel/minio/ui/` | MinIO API and console |
+| `/dissmodel/minio/` | MinIO API (presigned download links) |
 | `/dissmodel/ca/`, `/dissmodel/sysdyn/` | Streamlit explorers for `dissmodel-ca` and `dissmodel-sysdyn` |
 
 Before exposing it:
 
 - Put TLS in front of nginx (a reverse proxy or a certificate in `services/nginx/nginx.conf`); the stack itself serves plain HTTP.
-- JupyterLab starts **without a token** in both Compose files. Anyone who reaches the port can run code on the server. Set a password or token, or keep JupyterLab off the public network. See [Security](security.md).
+- The stack does not start while `MINIO_ROOT_PASSWORD`, `API_KEYS` or `JUPYTER_TOKEN` is empty in `.env`. JupyterLab asks for `JUPYTER_TOKEN`; open `/dissmodel/jupyter/?token=<token>` once, or paste it on the login page. See [Security](security.md).
+- The MinIO console is not behind nginx. From your machine: `ssh -L 19001:127.0.0.1:19001 <server>`, then http://localhost:19001.
 - Set `MINIO_URL` to the public address of the MinIO API (for example `https://host/dissmodel/minio`), so download links work from outside.
 
 ## Environment variables
 
-Read from `.env` by Compose. `.env.example` lists them all with their defaults; only `MINIO_ROOT_PASSWORD` and `API_KEYS` must be set.
+Read from `.env` by Compose. `.env.example` lists them all with their defaults; `MINIO_ROOT_PASSWORD`, `API_KEYS` and `JUPYTER_TOKEN` must be set (the production stack refuses to start without them).
 
 | Variable | Used by | Default |
 |---|---|---|
-| `MINIO_ROOT_PASSWORD` | MinIO; passed to API and worker as `MINIO_SECRET_KEY` | `inpe_secret_2024` — public, replace |
+| `MINIO_ROOT_PASSWORD` | MinIO; passed to API and worker as `MINIO_SECRET_KEY` | production: required; development: `inpe_secret_2024` (public) |
 | `MINIO_ROOT_USER` | MinIO; passed as `MINIO_ACCESS_KEY` | `inpe_admin` |
 | `MINIO_URL` | API, presigned links | `http://localhost:19000` |
-| `API_KEYS` | API | `dev-key` — public, replace |
+| `API_KEYS` | API | production: required; development: `dev-key` (public). `change-me` is ignored |
+| `JUPYTER_TOKEN` | JupyterLab login | production: required; development: random, in the container log |
+| `DISSMODEL_INLINE_MODULES` | API, worker | `dissmodel,disslucc,disscube,worker.executors` |
+| `DISSMODEL_INLINE_ALLOW_PACKAGES` | API, worker: lets inline specs set `package` and any `executor_module` | off |
+| `DISSMODEL_DOWNLOAD_MAX_HOURS` | API, longest `/download` link | 24 |
+| `DISSMODEL_UPLOAD_MAX_MB` | API, largest `/data/upload` | 512 |
 | `MINIO_ENDPOINT`, `REDIS_HOST`, `REDIS_PORT` | API, worker, JupyterLab (development stack; fixed in the production file) | `minio:9000`, `redis`, `6379` |
 | `API_PORT`, `JUPYTER_PORT` | host ports (development stack) | 8000, 8888 |
 | `CONFIGS_REPO`, `CONFIGS_BRANCH`, `CONFIGS_SYNC_INTERVAL` | `configs-sync` | empty, `main`, 900 s |

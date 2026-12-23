@@ -36,7 +36,7 @@ mc alias set dissmodel http://localhost:19000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PA
 mc cp brasil_5km.tif dissmodel/dissmodel-inputs/inputs/brasil/
 ```
 
-The MinIO console (http://localhost:19001) also accepts uploads.
+The MinIO console (http://localhost:19001; on the production stack through `ssh -L 19001:127.0.0.1:19001 <server>`) also accepts uploads.
 
 ## Outputs
 
@@ -44,7 +44,7 @@ Each run writes to `<DISSMODEL_OUTPUT_ROOT>/<experiment_id>/` (default `s3://dis
 
 Set `DISSMODEL_OUTPUT_ROOT=/data/outputs/experiments` to write them to `./data/outputs` on the host instead.
 
-To download from MinIO without its credentials, ask the API for a link valid for one hour (or `expires_hours`):
+To download from MinIO without its credentials, ask the API for a link valid for one hour (or `expires_hours`, up to 24 by default). Links are signed only for `dissmodel-inputs` and `dissmodel-outputs`:
 
 ```bash
 curl -H "X-API-Key: $KEY" \

@@ -63,7 +63,7 @@ Response (`JobResponse`):
 
 ### `POST /submit_job_inline`
 
-Same as `/submit_job`, with the spec in the request instead of a registry name. Fields: `model_spec_toml` (the TOML text, required), `input_dataset`, `parameters`, `column_map`, `band_map`, `input_format`; always normal priority. The record gets `model_commit: "local-inline"`. 400 if the TOML does not parse.
+Same as `/submit_job`, with the spec in the request instead of a registry name. Fields: `model_spec_toml` (the TOML text, required), `input_dataset`, `parameters`, `column_map`, `band_map`, `input_format`; always normal priority. The record gets `model_commit: "local-inline"`. 400 if the TOML does not parse, if the spec sets `model.package`, or if its `executor_module` is not in `DISSMODEL_INLINE_MODULES` (see [Security](security.md)).
 
 ### `GET /job/{id}`
 
@@ -117,14 +117,14 @@ For a `completed` run, returns its provenance as one JSON object: `model_name`, 
 
 ### `POST /data/upload`
 
-Multipart form with `file` and `label`. Stores the file in MinIO at `s3://dissmodel-inputs/inputs/<label>/<file name>` and returns `{"uri", "label", "checksum", "size_mb"}`. The whole file is read into the API's memory: use it for files up to about 100 MB, and `mc` for larger ones ([Input and output data](data.md#uploading)).
+Multipart form with `file` and `label`. Stores the file in MinIO at `s3://dissmodel-inputs/inputs/<label>/<file name>` and returns `{"uri", "label", "checksum", "size_mb"}`. `label` may have several segments (`acre/lab1`); each segment and the file name keep only letters, digits, `.`, `_` and `-` (others become `_`), and `..` gives 400. Files above `DISSMODEL_UPLOAD_MAX_MB` (default 512) give 413: copy them with `mc` ([Input and output data](data.md#uploading)). A file with the same name replaces the earlier one.
 
 ### `GET /download`
 
-Query: `uri` (`s3://bucket/key`, required), `expires_hours` (default 1). Returns `{"url", "expires_in_hours"}`, a presigned link to `MINIO_URL`. The link is computed without checking that the object exists. 400 if the URI is not `s3://bucket/key`.
+Query: `uri` (`s3://bucket/key`, required), `expires_hours` (default 1, at most `DISSMODEL_DOWNLOAD_MAX_HOURS`, default 24). Returns `{"url", "expires_in_hours"}`, a presigned link to `MINIO_URL`. The link is computed without checking that the object exists. 400 if the URI is not `s3://bucket/key` or `expires_hours` is out of range; 403 for a bucket other than `dissmodel-inputs` and `dissmodel-outputs`.
 
 ## Service
 
 ### `GET /health`
 
-`{"status": "healthy", "timestamp": ...}` when Redis answers and the `dissmodel-outputs` bucket exists; 503 otherwise. No key needed.
+`{"status": "healthy", "timestamp": ...}` when Redis answers and the `dissmodel-outputs` bucket exists; 503 `Service unhealthy` otherwise (the cause is in the API log). No key needed.

@@ -25,14 +25,14 @@ Requires Docker with Compose v2 and about 4 GB of free memory for the build.
 ```bash
 git clone https://github.com/DisSModel/dissmodel-platform.git
 cd dissmodel-platform
-cp .env.example .env        # then replace every "change-me"
-docker compose up -d --build
+deploy/setup.sh             # creates .env with random secrets and builds
+docker compose up -d
 ```
 
 | Service | Address |
 |---|---|
 | API (OpenAPI docs) | http://localhost:8000/docs |
-| JupyterLab | http://localhost:8888 |
+| JupyterLab | http://localhost:8888 (token: `JUPYTER_TOKEN` in `.env`) |
 | MinIO console | http://localhost:19001 |
 
 First job: LuccME Lab 1 with DisSLUCC, a few seconds of computing.
