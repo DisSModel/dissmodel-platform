@@ -223,3 +223,15 @@ def test_upload_size_is_limited(api, monkeypatch):
     r = client.post("/data/upload", data={"label": "x"}, files={"file": ("big.bin", b"0" * (1024 * 1024 + 1))})
     assert r.status_code == 413
     assert fake.objects == {}
+
+
+def test_health_hides_internal_errors(api, monkeypatch):
+    client, redis, _ = api
+
+    def boom():
+        raise ConnectionError("Error connecting to redis-internal.lan:6379")
+
+    monkeypatch.setattr(redis, "ping", boom)
+    r = client.get("/health")
+    assert r.status_code == 503
+    assert "redis-internal" not in r.text

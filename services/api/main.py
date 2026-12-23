@@ -145,8 +145,10 @@ async def health_check():
         redis_client.ping()
         minio_client.bucket_exists("dissmodel-outputs")
         return {"status": "healthy", "timestamp": datetime.now(UTC).isoformat()}
-    except Exception as exc:  # noqa: BLE001 — any failure means unhealthy
-        raise HTTPException(status_code=503, detail=f"Service unhealthy: {exc}")
+    except Exception as exc:  # any failure means unhealthy
+        # /health needs no key: log the cause, do not show internal host names.
+        logger.warning("Health check failed: %s", exc)
+        raise HTTPException(status_code=503, detail="Service unhealthy") from exc
 
 
 @app.get("/")

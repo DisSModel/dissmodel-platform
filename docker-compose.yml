@@ -139,8 +139,9 @@ services:
     container_name: dissmodel-minio
     restart: unless-stopped
     ports:
-      - "19000:9000"
-      - "19001:9001"
+      # Loopback only: the MinIO root login must not be reachable from the network.
+      - "127.0.0.1:19000:9000"
+      - "127.0.0.1:19001:9001"
     command: server /data --console-address ":9001"
     volumes:
       - minio-data:/data
@@ -162,7 +163,8 @@ services:
     container_name: dissmodel-redis
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      # Loopback only: Redis has no password here.
+      - "127.0.0.1:6379:6379"
     command: redis-server --appendonly yes
     volumes:
       - redis-data:/data
