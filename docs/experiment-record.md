@@ -121,3 +121,7 @@ In the text, name what a reader needs to repeat the run:
 > Simulations were run with the DisSLUCC 0.5.0 continuous executor (DisSModel 0.6.6) on the DisSModel Platform, model specification `lucc_continuous` at commit `<model_commit>` of `<registry repository>`. Input SHA-256 `<source.checksum>`; output SHA-256 `<output_sha256>`. The experiment record is archived at `<DOI>`.
 
 Records with `model_commit: "local-inline"` contain the full spec, so they can be reproduced on the platform, but the spec is not tied to a versioned file. Register the model before producing results you will cite.
+
+## QGIS copy of a GeoTIFF output
+
+Next to a GeoTIFF output the worker writes `output_qgis.tif` and `output_qgis.qml` (artifacts `output_qgis` and `output_qgis_style`). The copy is a Cloud Optimized GeoTIFF with the same pixels, the band names as band descriptions (QGIS shows them in the layer panel instead of Band 1, Band 2...) and NaN declared as nodata for float outputs. The `.qml` has the same base name, so QGIS applies it when the layer is opened: a 0–1 colour ramp on band 1 for land-use shares, or one colour per class for a single integer band. The model's own `output.tif` is unchanged and is still the file that `output_sha256` and the reproductions refer to. `DISSMODEL_QGIS_COPY=0` turns the copy off (it doubles the storage of the outputs).

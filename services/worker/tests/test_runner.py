@@ -531,3 +531,47 @@ def test_named_tiff_is_used_as_is(platform_env, tmp_path):
     record = run_experiment(build_record(JobRequest(model_name="toy_bands", input_dataset=tif)))
     assert record.metrics["bands_seen"] == ["d", "f"]
     assert "input_bands" not in record.metrics
+
+
+# ── QGIS copy of GeoTIFF outputs ──────────────────────────────────────────────
+
+def test_geotiff_output_gets_a_qgis_copy(platform_env):
+    import xml.etree.ElementTree as ET
+
+    import rasterio
+
+    record = run_experiment(_submit("toy_tiff"))
+    assert record.status == "completed"
+    folder = Path(record.output_path).parent
+    assert {"output_qgis", "output_qgis_style"} <= set(record.artifacts)
+    with rasterio.open(folder / "output_qgis.tif") as ds:
+        assert ds.descriptions == ("band_1",)
+        assert ds.profile.get("tiled")
+    with rasterio.open(record.output_path) as raw, rasterio.open(folder / "output_qgis.tif") as cog:
+        assert (raw.read() == cog.read()).all()
+    root = ET.fromstring((folder / "output_qgis.qml").read_text().split("\n", 1)[1])
+    assert root.find("pipe/rasterrenderer").get("type") == "singlebandpseudocolor"
+
+
+def test_qgis_copy_can_be_turned_off(platform_env, monkeypatch):
+    monkeypatch.setenv("DISSMODEL_QGIS_COPY", "0")
+    record = run_experiment(_submit("toy_tiff"))
+    assert "output_qgis" not in record.artifacts
+
+
+def test_qgis_style_for_a_class_map(tmp_path):
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    from worker.qgis_output import band_names, style_qml
+
+    p = tmp_path / "classes.tif"
+    with rasterio.open(p, "w", driver="GTiff", height=4, width=4, count=1, dtype="uint8",
+                       crs="EPSG:4326", transform=from_origin(0, 4, 1, 1)) as dst:
+        dst.write(np.array([[1, 2, 3, 1]] * 4, dtype="uint8"), 1)
+        dst.update_tags(1, name="uso")
+    with rasterio.open(p) as ds:
+        assert band_names(ds) == ["uso"]
+        qml = style_qml(ds, band_names(ds))
+    assert 'type="paletted"' in qml and qml.count("paletteEntry") == 3

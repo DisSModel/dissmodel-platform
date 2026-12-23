@@ -269,6 +269,14 @@ def main(record_path: str) -> None:
         profiling_uri = f"{base_dir}/profiling_{short_id}.md"
         record_uri    = f"{base_dir}/{short_id}.record.json"
 
+        if os.getenv("DISSMODEL_QGIS_COPY", "1").strip().lower() not in ("0", "false", "no"):
+            try:
+                from worker.qgis_output import save_qgis_copy
+
+                save_qgis_copy(record, base_dir)
+            except Exception as exc:  # noqa: BLE001 — a side artifact must not fail a finished run
+                record.add_log(f"Warning: Could not save the QGIS copy: {exc}")
+
         report = profiling_report(getattr(executor_cls, "name", "Model"), record, timings)
         try:
             record.add_artifact("profiling", write_text(report, profiling_uri, content_type="text/markdown"))
