@@ -23,7 +23,12 @@ from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 from fastapi.security import APIKeyHeader
 from worker.api_registry import list_models, load_model_spec, sync_configs
-from worker.runner import build_record, build_record_inline, build_reproduction
+from worker.runner import (
+    InlineSpecRejected,
+    build_record,
+    build_record_inline,
+    build_reproduction,
+)
 from worker.storage import ensure_buckets, minio_client
 
 # ── Logging ───────────────────────────────────────────────────────────────────
@@ -168,6 +173,8 @@ async def submit_job_inline(req: InlineJobRequest):
         record = build_record_inline(req)
     except tomllib.TOMLDecodeError as exc:
         raise HTTPException(status_code=400, detail=f"Invalid TOML in model_spec_toml: {exc}") from exc
+    except InlineSpecRejected as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     _enqueue(record)
     return _to_response(record)
 

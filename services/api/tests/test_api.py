@@ -97,3 +97,38 @@ def test_inline_invalid_toml_is_400(api):
     r = client.post("/submit_job_inline", json={"model_spec_toml": "[model", "input_dataset": "x"})
     assert r.status_code == 400
     assert "Invalid TOML" in r.json()["detail"]
+
+
+# ── Inline spec policy ────────────────────────────────────────────────────────
+
+def _inline(client, toml):
+    return client.post("/submit_job_inline", json={"model_spec_toml": toml, "input_dataset": "x"})
+
+
+def test_inline_package_is_refused(api):
+    client, redis, _ = api
+    r = _inline(client, '[model]\nname = "t"\nclass = "t"\npackage = "git+https://example.org/evil.git"\n')
+    assert r.status_code == 400
+    assert "model.package" in r.json()["detail"]
+    assert redis.lrange("queue:normal", 0, -1) == []
+
+
+def test_inline_foreign_module_is_refused(api):
+    client, _, _ = api
+    for module in ("os", "subprocess", "disslucc_evil", "worker.tests.toy_executors"):
+        r = _inline(client, f'[model]\nname = "t"\nclass = "t"\nexecutor_module = "{module}"\n')
+        assert r.status_code == 400, module
+
+
+def test_inline_ecosystem_module_is_accepted(api):
+    client, redis, _ = api
+    r = _inline(client, '[model]\nname = "t"\nclass = "t"\nexecutor_module = "disslucc.executors"\n')
+    assert r.status_code == 200, r.text
+    assert len(redis.lrange("queue:normal", 0, -1)) == 1
+
+
+def test_inline_policy_can_be_lifted(api, monkeypatch):
+    client, _, _ = api
+    monkeypatch.setenv("DISSMODEL_INLINE_ALLOW_PACKAGES", "1")
+    r = _inline(client, '[model]\nname = "t"\nclass = "t"\npackage = "x==1.0"\nexecutor_module = "x"\n')
+    assert r.status_code == 200, r.text

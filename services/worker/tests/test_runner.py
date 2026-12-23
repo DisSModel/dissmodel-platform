@@ -246,3 +246,30 @@ def test_dissmodel_requirement_is_checked(platform_env):
 def test_executor_in_lazy_package_is_found(platform_env):
     record = run_experiment(_submit("toy_lazy"))
     assert record.status == "completed"
+
+
+# ── Inline spec policy ────────────────────────────────────────────────────────
+
+def test_worker_refuses_inline_package_before_installing(platform_env, monkeypatch):
+    from worker import runner
+
+    installed = []
+    monkeypatch.setattr(runner, "_ensure_package", lambda spec: installed.append(spec))
+    record = runner.build_record(JobRequest(model_name="toy_bytes", input_dataset="/nowhere"))
+    record.model_commit = "local-inline"
+    record.resolved_spec["model"]["package"] = "git+https://example.org/evil.git"
+
+    with pytest.raises(RuntimeError, match="model.package"):
+        runner.run_experiment(record)
+    assert installed == []
+    assert record.status == "failed"
+
+
+def test_inline_check_allows_configured_modules(monkeypatch):
+    from worker.runner import InlineSpecRejected, check_inline_spec
+
+    spec = {"model": {"executor_module": "worker.tests.toy_executors"}}
+    with pytest.raises(InlineSpecRejected):
+        check_inline_spec(spec)
+    monkeypatch.setenv("DISSMODEL_INLINE_MODULES", "worker.tests")
+    check_inline_spec(spec)
