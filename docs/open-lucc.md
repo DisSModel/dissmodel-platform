@@ -1,0 +1,44 @@
+# Running the Open LUCC model
+
+[LambdaGeo/open-lucc-workflow](https://github.com/LambdaGeo/open-lucc-workflow) (tag `v1.2.0`) builds a land-use input raster for Brazil from open data with DisSCube and runs the DisSLUCC saturation executor on it. Both stages can run on the platform: the cell space with the bundled `disscube_pipeline` executor, and the model with `lucc_continuous_saturation`. Two steps of the workflow stay on your computer, because they are the workflow's own scripts: `scripts/complete_input.py` (fills the cells at the coast and borders) and `scripts/make_demand.py` (the demand table, derived from the input raster).
+
+## 1. The input raster
+
+On the platform (DisSCube downloads and checks every source declared in `pipeline/grid/sources.toml`):
+
+```json
+POST /submit_job_inline
+{"model_spec_toml": "[model]\nexecutor_module = \"worker.executors\"\nname = \"disscube_pipeline\"\nclass = \"disscube_pipeline\"\n",
+ "input_dataset": "<uri of build/pipelines/br_10km.toml>",
+ "parameters": {"sources": "<uri of pipeline/grid/sources.toml>"}}
+```
+
+`build/pipelines/br_10km.toml` comes from `scripts/render_pipeline.py --name br_10km`. Then, with the output GeoTIFF:
+
+```bash
+.venv/bin/python scripts/complete_input.py raw_br_10km.tif data/br_10km.tif
+.venv/bin/python scripts/make_demand.py --input data/br_10km.tif --out demand_10km.csv
+```
+
+Or build the raster with the workflow itself (`make grid-10k`).
+
+## 2. The model
+
+```bash
+DISSMODEL_API=<url> DISSMODEL_API_KEY=<key> \
+    python examples/submit_open_lucc.py <open-lucc-workflow folder> data/br_10km.tif demand_10km.csv
+```
+
+The script uploads the raster and the demand table, sends `model/verification_model.toml` inline without its `package` line, with the scenario's `n_steps` (15) and `max_difference` (1000 km²) and the raster's cell area, and prints the output SHA-256.
+
+## What was checked (23/12/2026)
+
+On a test stack (API and worker of this version as processes, Redis, an S3 server in place of MinIO; DisSModel 0.7.0, DisSLUCC 0.6.0, DisSCube 0.6.1), against the reported run of the workflow (`reported/v1.1.0`: DisSModel 0.6.6, DisSLUCC 0.5.0, DisSCube 0.6.0):
+
+| Run | Result |
+|---|---|
+| Cell space at 10.56 km, `disscube_pipeline` (85 s) | the same values as `disscube` on the command line; after `complete_input.py` the input raster has the reported SHA-256 (`6cf3e522…`) |
+| Model at 10.56 km, 77,238 cells (42 min) | output SHA-256 `f060cc08…`, the reported one; the same iterations per year (0, 484, … 1193) |
+| Model on the synthetic raster of `make small` | output SHA-256 the same as `make small` writes |
+
+The 5.28 km grid was not run.

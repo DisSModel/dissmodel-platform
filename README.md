@@ -15,6 +15,7 @@ Any class that implements DisSModel's `ModelExecutor` and is installed in the wo
 |---|---|---|
 | `dissmodel` | 0.7.0 | core (`ModelExecutor`, `ExperimentRecord`) |
 | `disslucc` | 0.6.0 | `lucc_continuous`, `lucc_discrete`, `lucc_continuous_saturation` |
+| `disscube` | 0.6.1 | `disscube_pipeline` (bundled with the platform: builds a cell space from a pipeline file) |
 
 Other executors are installed from the `package` field of a model spec (see [Model registry](docs/registry.md)).
 
