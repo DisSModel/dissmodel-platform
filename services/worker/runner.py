@@ -21,6 +21,7 @@ import tomllib
 from dissmodel.executor.schemas import ExperimentRecord, InlineJobRequest, JobRequest
 
 from worker.api_registry import configs_head, load_model_spec
+from worker.storage import env_flag
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +132,58 @@ def _package_is_pinned(package: str) -> bool:
     return False
 
 
+# ── Inline spec policy ────────────────────────────────────────────────────────
+
+# Modules an inline spec may name in ``executor_module`` without
+# DISSMODEL_INLINE_ALLOW_PACKAGES: the ecosystem installed in the worker
+# image and the executors bundled with the platform.
+DEFAULT_INLINE_MODULES = "dissmodel,disslucc,disscube,worker.executors"
+
+
+class InlineSpecRejected(ValueError):
+    """An inline spec asks for code the platform does not run for any API key."""
+
+
+def _inline_modules() -> list[str]:
+    raw = os.getenv("DISSMODEL_INLINE_MODULES", DEFAULT_INLINE_MODULES)
+    return [m.strip() for m in raw.split(",") if m.strip()]
+
+
+def check_inline_spec(spec: dict) -> None:
+    """
+    Refuse an inline spec that would install or import arbitrary code.
+
+    Anyone with an API key can send an inline spec. By default it may not
+    name ``model.package`` (a pip install of any PyPI name, git URL or local
+    path) and its ``executor_module`` must be one of
+    ``DISSMODEL_INLINE_MODULES`` or a submodule of one. Registered specs are
+    not checked: the registry repository is the place for trusted code.
+    ``DISSMODEL_INLINE_ALLOW_PACKAGES=1`` lifts both limits, for a server
+    where every key holder is trusted to run code in the worker.
+    """
+    if env_flag("DISSMODEL_INLINE_ALLOW_PACKAGES"):
+        return
+    model = spec.get("model", {})
+    if not isinstance(model, dict):
+        raise InlineSpecRejected("[model] must be a table")
+
+    if model.get("package"):
+        raise InlineSpecRejected(
+            "Inline specs may not set model.package on this server; "
+            "register the model in the configs repository instead"
+        )
+
+    module = model.get("executor_module")
+    if module:
+        allowed = _inline_modules()
+        if not isinstance(module, str) or not any(
+            module == m or module.startswith(f"{m}.") for m in allowed
+        ):
+            raise InlineSpecRejected(
+                f"Inline specs may only import executors from: {', '.join(allowed)}"
+            )
+
+
 # ── Package installation ──────────────────────────────────────────────────────
 
 def _ensure_package(spec: dict) -> None:
@@ -208,6 +261,7 @@ def build_record_inline(req: InlineJobRequest) -> ExperimentRecord:
     Marked as not reproducible via the registry (``model_commit='local-inline'``).
     """
     spec = tomllib.loads(req.model_spec_toml)
+    check_inline_spec(spec)
 
     record = ExperimentRecord(
         model_name    = spec.get("model", {}).get("name", "inline"),
@@ -269,6 +323,17 @@ def run_experiment(record: ExperimentRecord) -> ExperimentRecord:
     process, so the subprocess starts with it importable and registers
     the executor on import.
     """
+    # Inline specs (and their reproductions) are checked again here, so a
+    # record queued before the policy, or written to Redis by other means,
+    # cannot install or import code either.
+    if record.model_commit == "local-inline":
+        try:
+            check_inline_spec(record.resolved_spec)
+        except InlineSpecRejected as exc:
+            record.status = "failed"
+            record.add_log(f"Rejected: {exc}")
+            raise RuntimeError(str(exc)) from exc
+
     record.status = "running"
     record.add_log("Dispatching to subprocess...")
 

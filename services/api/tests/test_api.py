@@ -97,3 +97,141 @@ def test_inline_invalid_toml_is_400(api):
     r = client.post("/submit_job_inline", json={"model_spec_toml": "[model", "input_dataset": "x"})
     assert r.status_code == 400
     assert "Invalid TOML" in r.json()["detail"]
+
+
+# ── Inline spec policy ────────────────────────────────────────────────────────
+
+def _inline(client, toml):
+    return client.post("/submit_job_inline", json={"model_spec_toml": toml, "input_dataset": "x"})
+
+
+def test_inline_package_is_refused(api):
+    client, redis, _ = api
+    r = _inline(client, '[model]\nname = "t"\nclass = "t"\npackage = "git+https://example.org/evil.git"\n')
+    assert r.status_code == 400
+    assert "model.package" in r.json()["detail"]
+    assert redis.lrange("queue:normal", 0, -1) == []
+
+
+def test_inline_foreign_module_is_refused(api):
+    client, _, _ = api
+    for module in ("os", "subprocess", "disslucc_evil", "worker.tests.toy_executors"):
+        r = _inline(client, f'[model]\nname = "t"\nclass = "t"\nexecutor_module = "{module}"\n')
+        assert r.status_code == 400, module
+
+
+def test_inline_ecosystem_module_is_accepted(api):
+    client, redis, _ = api
+    r = _inline(client, '[model]\nname = "t"\nclass = "t"\nexecutor_module = "disslucc.executors"\n')
+    assert r.status_code == 200, r.text
+    assert len(redis.lrange("queue:normal", 0, -1)) == 1
+
+
+def test_inline_policy_can_be_lifted(api, monkeypatch):
+    client, _, _ = api
+    monkeypatch.setenv("DISSMODEL_INLINE_ALLOW_PACKAGES", "1")
+    r = _inline(client, '[model]\nname = "t"\nclass = "t"\npackage = "x==1.0"\nexecutor_module = "x"\n')
+    assert r.status_code == 200, r.text
+
+
+# ── /download ─────────────────────────────────────────────────────────────────
+
+def test_download_outputs_link(api):
+    client, _, _ = api
+    r = client.get("/download", params={"uri": "s3://dissmodel-outputs/experiments/a/output.tif"})
+    assert r.status_code == 200, r.text
+    assert "/dissmodel-outputs/experiments/a/output.tif?" in r.json()["url"]
+
+
+def test_download_other_bucket_is_refused(api):
+    client, _, _ = api
+    r = client.get("/download", params={"uri": "s3://qualquer-bucket/x"})
+    assert r.status_code == 403
+
+
+def test_download_expiry_is_capped(api, monkeypatch):
+    client, _, _ = api
+    uri = "s3://dissmodel-outputs/x.tif"
+    assert client.get("/download", params={"uri": uri, "expires_hours": 9999}).status_code == 400
+    assert client.get("/download", params={"uri": uri, "expires_hours": 0}).status_code == 400
+    assert client.get("/download", params={"uri": uri, "expires_hours": 24}).status_code == 200
+    monkeypatch.setenv("DISSMODEL_DOWNLOAD_MAX_HOURS", "2")
+    assert client.get("/download", params={"uri": uri, "expires_hours": 3}).status_code == 400
+
+
+def test_download_bad_key_is_refused(api):
+    client, _, _ = api
+    for uri in ("s3://dissmodel-outputs/", "s3://dissmodel-outputs/../x", "s3://dissmodel-outputs//x"):
+        assert client.get("/download", params={"uri": uri}).status_code == 400, uri
+
+
+# ── API keys ──────────────────────────────────────────────────────────────────
+
+def test_placeholder_and_blank_keys_are_ignored(api):
+    _, _, main = api
+    assert main._load_keys("change-me, ,a,b ") == {"a", "b"}
+    assert main._load_keys("change-me") == set()
+
+
+def test_missing_key_is_refused(api):
+    client, _, _ = api
+    r = client.get("/models", headers={"X-API-Key": ""})
+    assert r.status_code == 403
+
+
+# ── /data/upload ──────────────────────────────────────────────────────────────
+
+class _FakeMinio:
+    def __init__(self):
+        self.objects = {}
+
+    def put_object(self, bucket_name, object_name, data, length, content_type):
+        self.objects[(bucket_name, object_name)] = data.read(length)
+
+
+def test_upload_stores_file_and_checksum(api, monkeypatch):
+    import hashlib
+
+    client, _, main = api
+    fake = _FakeMinio()
+    monkeypatch.setattr(main, "minio_client", fake)
+    data = b"abc" * 1000
+    r = client.post("/data/upload", data={"label": "acre/lab1"}, files={"file": ("csAC.zip", data)})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["uri"] == "s3://dissmodel-inputs/inputs/acre/lab1/csAC.zip"
+    assert body["checksum"] == hashlib.sha256(data).hexdigest()
+    assert fake.objects[("dissmodel-inputs", "inputs/acre/lab1/csAC.zip")] == data
+
+
+def test_upload_names_are_sanitized(api, monkeypatch):
+    client, _, main = api
+    fake = _FakeMinio()
+    monkeypatch.setattr(main, "minio_client", fake)
+    r = client.post("/data/upload", data={"label": "a b/../c"}, files={"file": ("../../x y.tif", b"1")})
+    assert r.status_code == 400
+    r = client.post("/data/upload", data={"label": "a b/c"}, files={"file": ("../../x y.tif", b"1")})
+    assert r.status_code == 200, r.text
+    assert r.json()["uri"] == "s3://dissmodel-inputs/inputs/a_b/c/x_y.tif"
+
+
+def test_upload_size_is_limited(api, monkeypatch):
+    client, _, main = api
+    fake = _FakeMinio()
+    monkeypatch.setattr(main, "minio_client", fake)
+    monkeypatch.setenv("DISSMODEL_UPLOAD_MAX_MB", "1")
+    r = client.post("/data/upload", data={"label": "x"}, files={"file": ("big.bin", b"0" * (1024 * 1024 + 1))})
+    assert r.status_code == 413
+    assert fake.objects == {}
+
+
+def test_health_hides_internal_errors(api, monkeypatch):
+    client, redis, _ = api
+
+    def boom():
+        raise ConnectionError("Error connecting to redis-internal.lan:6379")
+
+    monkeypatch.setattr(redis, "ping", boom)
+    r = client.get("/health")
+    assert r.status_code == 503
+    assert "redis-internal" not in r.text

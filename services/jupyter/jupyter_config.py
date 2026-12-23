@@ -10,9 +10,11 @@ c.ServerApp.port = 8888
 c.ServerApp.open_browser = False
 c.ServerApp.allow_remote_access = True
 
-# Security (configure password in production)
-c.ServerApp.token = ''
-c.ServerApp.password = ''
+# Security
+# No token or password is set here on purpose. Jupyter Server reads the token
+# from the JUPYTER_TOKEN environment variable (docker-compose.prod.yml requires
+# it); when that variable is empty it generates a random token and prints the
+# login link in the container log (docker compose logs jupyter).
 
 # File browser
 c.ContentsManager.allow_hidden = True

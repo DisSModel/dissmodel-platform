@@ -39,7 +39,9 @@ services:
       - ./data/outputs:/data/outputs
       - ./examples:/examples:ro
       - configs-data:/configs:ro        # <- era ./configs:/configs:ro
-    command: start-notebook.sh --NotebookApp.token=''
+    # Token from JUPYTER_TOKEN in .env; if it is empty, Jupyter makes a random
+    # one and prints the login link in `docker compose logs jupyter`.
+    command: start-notebook.sh
     environment:
       - MINIO_ENDPOINT=${MINIO_ENDPOINT:-minio:9000}
       - MINIO_ACCESS_KEY=${MINIO_ROOT_USER:-inpe_admin}
@@ -137,8 +139,9 @@ services:
     container_name: dissmodel-minio
     restart: unless-stopped
     ports:
-      - "19000:9000"
-      - "19001:9001"
+      # Loopback only: the MinIO root login must not be reachable from the network.
+      - "127.0.0.1:19000:9000"
+      - "127.0.0.1:19001:9001"
     command: server /data --console-address ":9001"
     volumes:
       - minio-data:/data
@@ -160,7 +163,8 @@ services:
     container_name: dissmodel-redis
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      # Loopback only: Redis has no password here.
+      - "127.0.0.1:6379:6379"
     command: redis-server --appendonly yes
     volumes:
       - redis-data:/data
