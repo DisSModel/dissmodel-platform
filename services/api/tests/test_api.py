@@ -132,3 +132,34 @@ def test_inline_policy_can_be_lifted(api, monkeypatch):
     monkeypatch.setenv("DISSMODEL_INLINE_ALLOW_PACKAGES", "1")
     r = _inline(client, '[model]\nname = "t"\nclass = "t"\npackage = "x==1.0"\nexecutor_module = "x"\n')
     assert r.status_code == 200, r.text
+
+
+# ── /download ─────────────────────────────────────────────────────────────────
+
+def test_download_outputs_link(api):
+    client, _, _ = api
+    r = client.get("/download", params={"uri": "s3://dissmodel-outputs/experiments/a/output.tif"})
+    assert r.status_code == 200, r.text
+    assert "/dissmodel-outputs/experiments/a/output.tif?" in r.json()["url"]
+
+
+def test_download_other_bucket_is_refused(api):
+    client, _, _ = api
+    r = client.get("/download", params={"uri": "s3://qualquer-bucket/x"})
+    assert r.status_code == 403
+
+
+def test_download_expiry_is_capped(api, monkeypatch):
+    client, _, _ = api
+    uri = "s3://dissmodel-outputs/x.tif"
+    assert client.get("/download", params={"uri": uri, "expires_hours": 9999}).status_code == 400
+    assert client.get("/download", params={"uri": uri, "expires_hours": 0}).status_code == 400
+    assert client.get("/download", params={"uri": uri, "expires_hours": 24}).status_code == 200
+    monkeypatch.setenv("DISSMODEL_DOWNLOAD_MAX_HOURS", "2")
+    assert client.get("/download", params={"uri": uri, "expires_hours": 3}).status_code == 400
+
+
+def test_download_bad_key_is_refused(api):
+    client, _, _ = api
+    for uri in ("s3://dissmodel-outputs/", "s3://dissmodel-outputs/../x", "s3://dissmodel-outputs//x"):
+        assert client.get("/download", params={"uri": uri}).status_code == 400, uri

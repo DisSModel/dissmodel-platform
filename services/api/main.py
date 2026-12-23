@@ -340,6 +340,17 @@ def _presign_url(bucket: str, key: str, expires_seconds: int = 3600) -> str:
     params["X-Amz-Signature"] = signature
     return f"{server_url}/{bucket}/{quote(key, safe='/')  }?{urlencode(sorted(params.items()))}"
 
+# Buckets a download link may point to, and the longest validity (hours).
+DOWNLOAD_BUCKETS = frozenset({"dissmodel-inputs", "dissmodel-outputs"})
+
+
+def _download_max_hours() -> int:
+    try:
+        return max(1, int(os.getenv("DISSMODEL_DOWNLOAD_MAX_HOURS", "24")))
+    except ValueError:
+        return 24
+
+
 @app.get("/download", dependencies=AUTH)
 async def get_presigned_url(uri: str, expires_hours: int = 1):
     if not uri.startswith("s3://"):
@@ -351,10 +362,23 @@ async def get_presigned_url(uri: str, expires_hours: int = 1):
 
     bucket, key = clean.split("/", 1)
 
+    if bucket not in DOWNLOAD_BUCKETS:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Bucket não permitido; use {' ou '.join(sorted(DOWNLOAD_BUCKETS))}",
+        )
+    if not key or key.startswith("/") or ".." in key.split("/"):
+        raise HTTPException(status_code=400, detail="Nome de objeto inválido")
+
+    max_hours = _download_max_hours()
+    if not 1 <= expires_hours <= max_hours:
+        raise HTTPException(status_code=400, detail=f"expires_hours deve estar entre 1 e {max_hours}")
+
     try:
         url = _presign_url(bucket, key, expires_seconds=expires_hours * 3600)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e)) from e
+        logger.exception("Could not presign %s", uri)
+        raise HTTPException(status_code=500, detail="Não foi possível gerar o link") from e
 
     return {"url": url, "expires_in_hours": expires_hours}
 
