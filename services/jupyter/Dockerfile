@@ -38,4 +38,6 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
     CMD curl -f http://localhost:8888/api || exit 1
 
 
-CMD ["start-notebook.sh", "--NotebookApp.token=''"]
+# The token comes from JUPYTER_TOKEN (see jupyter_config.py); never pass an
+# empty --ServerApp.token here, which turns authentication off.
+CMD ["start-notebook.sh"]

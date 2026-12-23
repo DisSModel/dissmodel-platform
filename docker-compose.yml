@@ -39,7 +39,9 @@ services:
       - ./data/outputs:/data/outputs
       - ./examples:/examples:ro
       - configs-data:/configs:ro        # <- era ./configs:/configs:ro
-    command: start-notebook.sh --NotebookApp.token=''
+    # Token from JUPYTER_TOKEN in .env; if it is empty, Jupyter makes a random
+    # one and prints the login link in `docker compose logs jupyter`.
+    command: start-notebook.sh
     environment:
       - MINIO_ENDPOINT=${MINIO_ENDPOINT:-minio:9000}
       - MINIO_ACCESS_KEY=${MINIO_ROOT_USER:-inpe_admin}

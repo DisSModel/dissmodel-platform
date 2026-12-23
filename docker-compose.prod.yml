@@ -26,7 +26,6 @@ services:
     command:
       - start-notebook.sh
       - --ServerApp.base_url=/dissmodel/jupyter/
-      - --ServerApp.token=
       - --ServerApp.trust_xheaders=True
     volumes:
       - ./workspace:/home/jovyan/work
@@ -42,6 +41,8 @@ services:
       - REDIS_PORT=6379
       - API_ENDPOINT=http://api:8000
       - JUPYTER_ENABLE_LAB=yes
+      # Login token for JupyterLab, required: the stack does not start without it.
+      - JUPYTER_TOKEN=${JUPYTER_TOKEN:?set JUPYTER_TOKEN in .env (openssl rand -hex 32)}
     env_file:
       - .env
     depends_on:
