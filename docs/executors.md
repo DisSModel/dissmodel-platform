@@ -70,6 +70,19 @@ python -m my_package.my_executor run --toml model.toml --input data.zip --output
 
 For DisSLUCC, use `executor_module = "disslucc.executors"`.
 
+### `disscube_pipeline` (bundled with the platform)
+
+Builds a cell space with DisSCube 0.6.1 on the worker: `fetch` (downloads each remote source and checks its declared SHA-256), `run` and `export`, as on the command line. The job's `input_dataset` is the pipeline TOML; the optional parameter `sources` names a second TOML that only catalogs the sources (run first, in the same workspace) and `variables` limits the export. The output is the GeoTIFF, with the band names DisSCube writes; `run.json` is saved next to it (`disscube_run` artifact) and copied to `metrics['disscube_run']`.
+
+```toml
+[model]
+executor_module = "worker.executors"
+name            = "disscube_pipeline"
+class           = "disscube_pipeline"
+```
+
+Sources of type `file` must have absolute paths under `DISSMODEL_CUBE_FILE_ROOTS` (default `/data/inputs`); others are refused, so a pipeline sent through the API cannot read other files of the server. Remote sources are downloaded by the worker; `DISSCUBE_CACHE_DIR` sets where they are cached between jobs. The GeoTIFF can go straight into a LUCC job: the worker reads the band descriptions (see Variable mapping).
+
 ## Getting an executor onto the platform
 
 Pick one:

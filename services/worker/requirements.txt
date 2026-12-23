@@ -2,6 +2,7 @@
 # Change them together and note the change in CHANGELOG.md.
 dissmodel==0.7.0
 disslucc==0.6.0        # LUCC executors: lucc_continuous, lucc_discrete, lucc_continuous_saturation
+disscube==0.6.1        # executor disscube_pipeline (worker.executors)
 
 # Queue and storage
 redis>=5.0.0,<6.0.0

@@ -575,3 +575,50 @@ def test_qgis_style_for_a_class_map(tmp_path):
         assert band_names(ds) == ["uso"]
         qml = style_qml(ds, band_names(ds))
     assert 'type="paletted"' in qml and qml.count("paletteEntry") == 3
+
+
+# ── DisSCube pipeline jobs ────────────────────────────────────────────────────
+
+QUICKSTART = Path(__file__).parent / "data" / "quickstart"   # from disscube/examples/data (MIT)
+
+
+def _quickstart_pipeline(tmp_path, data_dir):
+    text = (
+        'schema = 1\nname = "quickstart"\n'
+        '[grid]\nname = "demo/300m"\ncrs = "EPSG:31983"\n'
+        "bbox = [570000.0, 9708000.0, 582000.0, 9720000.0]\nresolution = 300\n"
+        f'[[source]]\nid = "landuse"\ntype = "file"\npath = "{data_dir}/landuse.tif"\ncrs = "EPSG:31983"\n'
+        f'[[source]]\nid = "elevation"\ntype = "file"\npath = "{data_dir}/elevation.tif"\ncrs = "EPSG:31983"\n'
+        '[[derive]]\ntarget = "forest_pct"\nsource = "landuse"\noperator = "percentage"\nclass_code = 3\n'
+        '[[derive]]\ntarget = "elev_mean"\nsource = "elevation"\noperator = "mean"\n'
+    )
+    path = tmp_path / "quickstart.toml"
+    path.write_text(text)
+    return str(path)
+
+
+def test_disscube_pipeline_job_builds_a_cube(platform_env, tmp_path, monkeypatch):
+    import rasterio
+
+    monkeypatch.setenv("DISSMODEL_CUBE_FILE_ROOTS", str(QUICKSTART))
+    monkeypatch.setenv("DISSCUBE_CACHE_DIR", str(tmp_path / "cache"))
+    pipeline = _quickstart_pipeline(tmp_path, QUICKSTART)
+    record = run_experiment(build_record(JobRequest(model_name="disscube_pipeline", input_dataset=pipeline)))
+    assert record.status == "completed", record.logs[-5:]
+    with rasterio.open(record.output_path) as ds:
+        assert set(ds.descriptions) == {"forest_pct", "elev_mean"}
+    assert "disscube_run" in record.artifacts
+    assert record.metrics["disscube_run"]
+
+
+def test_disscube_pipeline_refuses_files_outside_the_roots(platform_env, tmp_path, monkeypatch):
+    from worker.executors.disscube_pipeline import check_file_sources
+
+    monkeypatch.setenv("DISSMODEL_CUBE_FILE_ROOTS", str(QUICKSTART))
+    with pytest.raises(ValueError, match="outside"):
+        check_file_sources('[[source]]\nid = "x"\ntype = "file"\npath = "/etc/passwd"\n')
+    with pytest.raises(ValueError, match="absolute"):
+        check_file_sources('[[source]]\nid = "x"\ntype = "file"\npath = "../x.tif"\n')
+    with pytest.raises(ValueError, match="outside"):
+        check_file_sources(f'[[source]]\nid = "x"\ntype = "file"\npath = "{QUICKSTART}/../../x.tif"\n')
+    check_file_sources(f'[[source]]\nid = "x"\ntype = "file"\npath = "{QUICKSTART}/landuse.tif"\n')

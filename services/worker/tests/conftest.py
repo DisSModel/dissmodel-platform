@@ -41,6 +41,12 @@ class = "toy_bands"
 executor_module = "worker.tests.toy_executors"
 output_suffix = ".bin"
 """,
+    "disscube_pipeline": """
+[model]
+name = "disscube_pipeline"
+class = "disscube_pipeline"
+executor_module = "worker.executors"
+""",
     "toy_tiff": """
 [model]
 name = "toy_tiff"
