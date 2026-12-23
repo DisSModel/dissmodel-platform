@@ -4,11 +4,10 @@ the comment on top of the test says how.
 """
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import fakeredis
-import sys
-
 import pytest
 from dissmodel.executor.schemas import JobRequest
 
@@ -297,3 +296,57 @@ def test_inline_check_allows_configured_modules(monkeypatch):
         check_inline_spec(spec)
     monkeypatch.setenv("DISSMODEL_INLINE_MODULES", "worker.tests")
     check_inline_spec(spec)
+
+
+# ── Package installation ──────────────────────────────────────────────────────
+
+def test_image_constraints_pin_the_core():
+    from worker.runner import image_constraints
+
+    pins = image_constraints()
+    assert any(p.startswith("dissmodel==") for p in pins)
+    assert not any(p.startswith(("pip==", "setuptools==")) for p in pins)
+
+
+def test_package_install_uses_constraints(monkeypatch):
+    import subprocess as sp
+
+    from worker import runner
+
+    seen = {}
+
+    def fake_run(cmd, **kwargs):
+        seen["cmd"] = cmd
+        seen["constraints"] = Path(cmd[cmd.index("-c") + 1]).read_text()
+        return sp.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    runner._ensure_package({"model": {"package": "pkg==1.0"}})
+    assert "-c" in seen["cmd"]
+    assert "dissmodel==" in seen["constraints"]
+
+
+def test_package_conflict_explains_the_image(monkeypatch):
+    import subprocess as sp
+
+    from worker import runner
+
+    def fake_run(cmd, **kwargs):
+        return sp.CompletedProcess(cmd, 1, "", "ERROR: ResolutionImpossible: dissmodel<0.7")
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    with pytest.raises(RuntimeError, match="worker image"):
+        runner._ensure_package({"model": {"package": "old==0.1"}})
+
+
+def test_package_constraints_can_be_turned_off(monkeypatch):
+    import subprocess as sp
+
+    from worker import runner
+
+    seen = {}
+    monkeypatch.setenv("DISSMODEL_PACKAGE_CONSTRAINTS", "0")
+    monkeypatch.setattr(runner.subprocess, "run",
+                        lambda cmd, **kw: seen.setdefault("cmd", cmd) and sp.CompletedProcess(cmd, 0, "", ""))
+    runner._ensure_package({"model": {"package": "pkg==1.0"}})
+    assert "-c" not in seen["cmd"]

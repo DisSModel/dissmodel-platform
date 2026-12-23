@@ -188,6 +188,37 @@ def check_inline_spec(spec: dict) -> None:
 
 # ── Package installation ──────────────────────────────────────────────────────
 
+# Distributions left out of the constraints file: pip's own tooling may
+# be upgraded by a package's build requirements without touching the run.
+_UNCONSTRAINED = frozenset({"pip", "setuptools", "wheel"})
+
+
+def _canonical(name: str) -> str:
+    return name.lower().replace("_", "-").replace(".", "-")
+
+
+def image_constraints() -> list[str]:
+    """
+    ``name==version`` for every distribution installed in the worker.
+
+    Passed to pip as a constraints file (``-c``) when a model package is
+    installed, so the package may add what it needs but may not upgrade
+    or downgrade anything the image already has, ``dissmodel`` first of
+    all. Without it, ``pip install`` of a package that asks for
+    ``dissmodel<0.7`` replaced the core for every later job until the
+    container restarted.
+    """
+    import importlib.metadata as md
+
+    pins: dict[str, str] = {}
+    for dist in md.distributions():
+        name = dist.metadata["Name"]
+        if not name or _canonical(name) in _UNCONSTRAINED:
+            continue
+        pins[_canonical(name)] = f"{_canonical(name)}=={dist.version}"
+    return sorted(pins.values())
+
+
 def _ensure_package(spec: dict) -> None:
     """
     Install the model package declared in the spec (``model.package``).
@@ -195,6 +226,12 @@ def _ensure_package(spec: dict) -> None:
     Supports ``name==1.2.3`` (PyPI), ``git+https://github.com/org/repo@<commit>``
     and a local path (editable install, development only). No-op if the
     field is absent.
+
+    Every distribution already in the worker is pinned through a
+    constraints file (see ``image_constraints``). A package whose
+    requirements conflict with the image fails here, with pip's
+    explanation, instead of changing the worker for the jobs that follow.
+    ``DISSMODEL_PACKAGE_CONSTRAINTS=0`` turns the constraints off.
     """
     package = spec.get("model", {}).get("package")
     if not package:
@@ -203,17 +240,33 @@ def _ensure_package(spec: dict) -> None:
     logger.info(f"Installing package: {package}")
 
     if package.startswith("/"):
-        cmd = [sys.executable, "-m", "pip", "install", "-e", package, "--quiet"]
+        cmd = [sys.executable, "-m", "pip", "install", "-e", package, "--quiet", "--disable-pip-version-check"]
     else:
-        cmd = [sys.executable, "-m", "pip", "install", package, "--quiet", "--no-cache-dir"]
+        cmd = [sys.executable, "-m", "pip", "install", package, "--quiet", "--no-cache-dir", "--disable-pip-version-check"]
+
+    constraints_path = None
+    if os.getenv("DISSMODEL_PACKAGE_CONSTRAINTS", "1").strip().lower() not in ("0", "false", "no"):
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as f:
+            f.write("\n".join(image_constraints()) + "\n")
+            constraints_path = f.name
+        cmd += ["-c", constraints_path]
 
     try:
-        subprocess.check_call(cmd)
-    except subprocess.CalledProcessError as exc:
-        raise RuntimeError(
-            f"Failed to install package '{package}': {exc}\n"
-            f"Check the 'package' field in the model TOML."
-        ) from exc
+        result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    finally:
+        if constraints_path:
+            os.unlink(constraints_path)
+
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        hint = (
+            "The package asks for versions that differ from the worker image "
+            "(for example another dissmodel); pin it to a release that accepts "
+            "the image's versions."
+            if constraints_path and ("conflict" in detail.lower() or "ResolutionImpossible" in detail)
+            else "Check the 'package' field in the model TOML."
+        )
+        raise RuntimeError(f"Failed to install package '{package}':\n{detail}\n{hint}")
 
 
 # ── Record factories ──────────────────────────────────────────────────────────
