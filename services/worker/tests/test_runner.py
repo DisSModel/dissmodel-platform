@@ -637,3 +637,22 @@ def test_job_memory_limit(platform_env, monkeypatch):
     with pytest.raises(RuntimeError):
         runner.run_experiment(record)
     assert any("Out of memory" in line for line in record.logs)
+
+
+def test_qgis_copy_declares_disslucc_nodata(tmp_path):
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    from worker.qgis_output import make_qgis_copy
+
+    p = tmp_path / "lucc.tif"
+    with rasterio.open(p, "w", driver="GTiff", height=2, width=2, count=1, dtype="float32",
+                       crs="EPSG:4326", transform=from_origin(0, 2, 1, 1)) as dst:
+        dst.write(np.array([[-1, 0.2], [0.5, 1.0]], dtype="float32"), 1)
+        dst.update_tags(1, name="f")
+    data, qml = make_qgis_copy(str(p), str(tmp_path))
+    (tmp_path / "copy.tif").write_bytes(data)
+    with rasterio.open(tmp_path / "copy.tif") as ds:
+        assert ds.nodata == -1 and ds.descriptions == ("f",)
+    assert 'classificationMin="0.0"' in qml

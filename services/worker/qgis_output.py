@@ -52,6 +52,9 @@ def style_qml(ds, names: list[str]) -> str:
     else:
         lo, hi = (0.0, 1.0)
         data = first.compressed()
+        data = data[~np.isnan(data)] if np.issubdtype(data.dtype, np.floating) else data
+        if ds.nodata is not None and not np.isnan(ds.nodata):
+            data = data[data != ds.nodata]
         if data.size and (float(data.min()) < 0 or float(data.max()) > 1):
             lo, hi = float(data.min()), float(data.max())
         renderer = f'''    <rasterrenderer type="singlebandpseudocolor" band="1" opacity="1" alphaBand="-1"
@@ -97,9 +100,15 @@ def make_qgis_copy(output_path: str, workdir: str) -> tuple[bytes, str] | None:
             if not ds.descriptions[i - 1]:
                 ds.set_band_description(i, name)
         # Float outputs use NaN outside the study area; say so, so QGIS draws it transparent.
-        if (ds.nodata is None and np.issubdtype(ds.dtypes[0], np.floating)
-                and np.isnan(ds.read(1)).any()):
-            ds.nodata = float("nan")
+        if ds.nodata is None and np.issubdtype(ds.dtypes[0], np.floating):
+            first = ds.read(1)
+            valid = first[~np.isnan(first)]
+            if valid.size < first.size:
+                ds.nodata = float("nan")
+            elif valid.size and valid.min() == -1 and (valid[valid != -1] >= 0).all():
+                # DisSLUCC writes land-use shares (0-1) with -1 outside the
+                # study area, without declaring it as nodata.
+                ds.nodata = -1.0
         qml = style_qml(ds, names)
 
     cog = Path(workdir) / QGIS_TIF
