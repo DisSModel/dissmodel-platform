@@ -59,3 +59,24 @@ class ToyTiffExecutor(ModelExecutor):
             record.artifacts["output"] = hashlib.sha256(f.read()).hexdigest()
         record.status = "completed"
         return record
+
+
+class ToySleepExecutor(ModelExecutor):
+    """Sleeps in run() for parameters['seconds'] (default 30): long jobs."""
+
+    name = "toy_sleep"
+
+    def load(self, record):
+        return np.zeros(1)
+
+    def run(self, data, record):
+        import time
+        time.sleep(float(record.parameters.get("seconds", 30)))
+        return data
+
+    def save(self, result, record):
+        uri = record.output_path or f"output_{record.experiment_id[:8]}.bin"
+        record.artifacts["output"] = write_bytes(result.tobytes(), uri)
+        record.output_path = uri
+        record.status = "completed"
+        return record

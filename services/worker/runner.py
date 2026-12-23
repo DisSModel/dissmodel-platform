@@ -16,7 +16,10 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
+from collections.abc import Callable
+from pathlib import Path
 
 from dissmodel.executor.schemas import ExperimentRecord, InlineJobRequest, JobRequest
 
@@ -372,13 +375,62 @@ def build_reproduction(original: ExperimentRecord, atol: float | None = None) ->
 
 # ── Execution ─────────────────────────────────────────────────────────────────
 
-def run_experiment(record: ExperimentRecord) -> ExperimentRecord:
+DEFAULT_JOB_TIMEOUT = 24 * 3600   # seconds; DISSMODEL_JOB_TIMEOUT=0 removes the limit
+POLL_SECONDS = 2.0
+
+
+class JobCancelled(RuntimeError):
+    """The job was cancelled while it ran (DELETE /job/{id})."""
+
+
+class JobTimedOut(RuntimeError):
+    """The job ran longer than DISSMODEL_JOB_TIMEOUT."""
+
+
+def job_timeout() -> float | None:
+    """Seconds a job may run, from ``DISSMODEL_JOB_TIMEOUT``; None means no limit."""
+    raw = os.getenv("DISSMODEL_JOB_TIMEOUT", "").strip()
+    try:
+        value = float(raw) if raw else float(DEFAULT_JOB_TIMEOUT)
+    except ValueError:
+        logger.warning(f"DISSMODEL_JOB_TIMEOUT={raw!r} is not a number; using {DEFAULT_JOB_TIMEOUT}")
+        value = float(DEFAULT_JOB_TIMEOUT)
+    return value if value > 0 else None
+
+
+def _stop(proc: subprocess.Popen) -> tuple[str, str]:
+    """Terminate the job subprocess (kill after 10 s) and collect its output."""
+    proc.terminate()
+    try:
+        return proc.communicate(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        return proc.communicate()
+
+
+def run_experiment(
+    record: ExperimentRecord,
+    on_progress: Callable[[str], None] | None = None,
+    should_cancel: Callable[[], bool] | None = None,
+    timeout: float | None = None,
+    poll_seconds: float | None = None,
+) -> ExperimentRecord:
     """
     Execute a simulation end-to-end in a subprocess.
 
     The package declared in the spec is installed here, in the parent
     process, so the subprocess starts with it importable and registers
     the executor on import.
+
+    While the subprocess runs, every ``poll_seconds`` (default ``POLL_SECONDS``):
+
+    - ``on_progress(phase)`` is called when the executor enters a new
+      lifecycle phase (``validate``, ``load``, ``run``, ``save``), read
+      from the file the subprocess writes through dissmodel's ``on_phase``;
+    - ``should_cancel()`` is asked; when it answers True the subprocess
+      is stopped and ``JobCancelled`` is raised;
+    - after ``timeout`` seconds (default ``job_timeout()``) the subprocess
+      is stopped and ``JobTimedOut`` is raised.
     """
     # Inline specs (and their reproductions) are checked again here, so a
     # record queued before the policy, or written to Redis by other means,
@@ -396,26 +448,66 @@ def run_experiment(record: ExperimentRecord) -> ExperimentRecord:
 
     _ensure_package(record.resolved_spec)
 
+    limit = job_timeout() if timeout is None else (timeout if timeout > 0 else None)
+    poll = POLL_SECONDS if poll_seconds is None else poll_seconds
+
     with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
         f.write(record.model_dump_json())
         record_path = f.name
+    progress_path = record_path + ".phase"
+
+    env = {**os.environ, "DISSMODEL_PROGRESS_FILE": progress_path}
+    started = time.monotonic()
+    last_phase = ""
 
     try:
-        result = subprocess.run(
+        proc = subprocess.Popen(
             [sys.executable, "-m", "worker.job_runner", record_path],
-            capture_output=True, text=True, check=False,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
         )
+        while True:
+            try:
+                stdout, stderr = proc.communicate(timeout=poll)
+                break
+            except subprocess.TimeoutExpired:
+                pass
 
-        if result.returncode != 0:
+            try:
+                phase = Path(progress_path).read_text().strip()
+            except OSError:
+                phase = ""
+            if phase and phase != last_phase:
+                last_phase = phase
+                if on_progress:
+                    on_progress(phase)
+
+            if should_cancel and should_cancel():
+                _stop(proc)
+                record.status = "cancelled"
+                record.add_log("Cancelled while running")
+                raise JobCancelled("cancelled while running")
+
+            elapsed = time.monotonic() - started
+            if limit is not None and elapsed > limit:
+                _stop(proc)
+                record.status = "failed"
+                record.add_log(f"Timed out after {elapsed:.0f} s (DISSMODEL_JOB_TIMEOUT={limit:.0f})")
+                raise JobTimedOut(f"timed out after {elapsed:.0f} s")
+
+        if proc.returncode != 0:
             record.status = "failed"
-            record.add_log(f"Subprocess failed:\n{result.stderr}")
-            logger.error(f"job_runner stderr:\n{result.stderr}")
-            raise RuntimeError(result.stderr)
+            record.add_log(f"Subprocess failed:\n{stderr}")
+            logger.error(f"job_runner stderr:\n{stderr}")
+            raise RuntimeError(stderr)
 
-        return ExperimentRecord.model_validate_json(result.stdout)
+        return ExperimentRecord.model_validate_json(stdout)
 
     finally:
-        os.unlink(record_path)
+        for path in (record_path, progress_path):
+            try:
+                os.unlink(path)
+            except FileNotFoundError:
+                pass
 
 
 def reproduce_experiment(original: ExperimentRecord) -> ExperimentRecord:

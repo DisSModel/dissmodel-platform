@@ -77,6 +77,25 @@ def import_executor_module(name: str) -> None:
             importlib.import_module(f"{name}.{info.name}")
 
 
+def _phase_writer():
+    """
+    ``on_phase`` callback that writes the current phase to
+    ``DISSMODEL_PROGRESS_FILE``, where the worker reads it while the job
+    runs (stdout is reserved for the final record).
+    """
+    path = os.getenv("DISSMODEL_PROGRESS_FILE")
+    if not path:
+        return None
+
+    def write(phase: str) -> None:
+        try:
+            Path(path).write_text(phase)
+        except OSError:
+            pass
+
+    return write
+
+
 def main(record_path: str) -> None:
     real_stdout = os.fdopen(os.dup(1), "w")
     sys.stdout  = sys.stderr
@@ -101,7 +120,7 @@ def main(record_path: str) -> None:
 
     try:
         # metrics["environment"] and peak_rss_mb are recorded by execute_lifecycle (dissmodel>=0.7).
-        record, timings = execute_lifecycle(executor, record)
+        record, timings = execute_lifecycle(executor, record, on_phase=_phase_writer())
 
         base_dir      = artifact_dir(record.output_path)
         short_id      = record.experiment_id[:8]

@@ -350,3 +350,96 @@ def test_package_constraints_can_be_turned_off(monkeypatch):
                         lambda cmd, **kw: seen.setdefault("cmd", cmd) and sp.CompletedProcess(cmd, 0, "", ""))
     runner._ensure_package({"model": {"package": "pkg==1.0"}})
     assert "-c" not in seen["cmd"]
+
+
+# ── Long jobs: state, progress, timeout, cancel, queue ────────────────────────
+
+def test_running_state_and_phases_are_saved(platform_env, fake_redis, monkeypatch):
+    from worker import runner
+
+    states = []
+    original = worker_mod._save_record
+
+    def spy(record):
+        states.append((record.status, record.metrics.get("phase")))
+        original(record)
+
+    monkeypatch.setattr(worker_mod, "_save_record", spy)
+    monkeypatch.setattr(runner, "POLL_SECONDS", 0.2)
+    record = _submit("toy_sleep", parameters={"seconds": 1.5})
+    original(record)
+
+    worker_mod.process_job(record.experiment_id)
+
+    assert states[0] == ("running", None)
+    assert ("running", "run") in states
+    final = worker_mod._load_record(record.experiment_id)
+    assert final.status == "completed"
+    assert final.metrics["started_at"] and final.metrics["finished_at"]
+    assert final.metrics["worker"] == worker_mod.WORKER_ID
+
+
+def test_job_timeout_stops_the_subprocess(platform_env, monkeypatch):
+    from worker import runner
+
+    record = _submit("toy_sleep", parameters={"seconds": 30})
+    with pytest.raises(runner.JobTimedOut):
+        runner.run_experiment(record, timeout=1, poll_seconds=0.2)
+    assert record.status == "failed"
+    assert any("Timed out" in line for line in record.logs)
+
+
+def test_timeout_setting(monkeypatch):
+    from worker.runner import DEFAULT_JOB_TIMEOUT, job_timeout
+
+    monkeypatch.delenv("DISSMODEL_JOB_TIMEOUT", raising=False)
+    assert job_timeout() == DEFAULT_JOB_TIMEOUT
+    monkeypatch.setenv("DISSMODEL_JOB_TIMEOUT", "0")
+    assert job_timeout() is None
+    monkeypatch.setenv("DISSMODEL_JOB_TIMEOUT", "90")
+    assert job_timeout() == 90
+
+
+def test_running_job_can_be_cancelled(platform_env, fake_redis, monkeypatch):
+    from worker import runner
+
+    monkeypatch.setattr(runner, "POLL_SECONDS", 0.2)
+    record = _submit("toy_sleep", parameters={"seconds": 30})
+    worker_mod._save_record(record)
+    fake_redis.set(f"cancel:{record.experiment_id}", "1")
+
+    worker_mod.process_job(record.experiment_id)
+
+    final = worker_mod._load_record(record.experiment_id)
+    assert final.status == "cancelled"
+    assert not fake_redis.exists(f"cancel:{record.experiment_id}")
+
+
+def test_claim_moves_and_release_removes(fake_redis):
+    fake_redis.lpush("queue:low", "c")
+    fake_redis.lpush("queue:normal", "b")
+    fake_redis.lpush("queue:high", "a")
+    assert worker_mod.claim_next() == "a"
+    assert fake_redis.lrange(worker_mod._processing_key(), 0, -1) == ["a"]
+    worker_mod.release("a")
+    assert fake_redis.lrange(worker_mod._processing_key(), 0, -1) == []
+    assert [worker_mod.claim_next(), worker_mod.claim_next(), worker_mod.claim_next()] == ["b", "c", None]
+
+
+def test_job_of_a_dead_worker_is_requeued(platform_env, fake_redis):
+    record = _submit("toy_bytes")
+    record.status = "running"
+    worker_mod._save_record(record)
+    fake_redis.lpush("queue:processing:dead-worker", record.experiment_id)
+    fake_redis.set(f"claim:{record.experiment_id}", "queue:high")
+
+    # A live worker's list is left alone.
+    fake_redis.lpush("queue:processing:busy-worker", "other")
+    fake_redis.set("worker:alive:busy-worker", "now", ex=60)
+
+    assert worker_mod.recover_orphans() == [record.experiment_id]
+    assert fake_redis.lrange("queue:high", 0, -1) == [record.experiment_id]
+    assert fake_redis.lrange("queue:processing:busy-worker", 0, -1) == ["other"]
+    again = worker_mod._load_record(record.experiment_id)
+    assert again.status == "pending"
+    assert any("Requeued" in line for line in again.logs)

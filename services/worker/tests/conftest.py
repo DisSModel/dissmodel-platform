@@ -27,6 +27,13 @@ output_suffix = ".bin"
 [model.parameters]
 k = 2
 """,
+    "toy_sleep": """
+[model]
+name = "toy_sleep"
+class = "toy_sleep"
+executor_module = "worker.tests.toy_executors"
+output_suffix = ".bin"
+""",
     "toy_tiff": """
 [model]
 name = "toy_tiff"

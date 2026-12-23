@@ -98,7 +98,8 @@ services:
     build:
       context: ./services/worker
       dockerfile: Dockerfile
-    container_name: dissmodel-worker
+    # No container_name: several workers may run side by side
+    # (DISSMODEL_WORKERS in .env, or docker compose up --scale worker=N).
     restart: unless-stopped
     volumes:
       - ./data/inputs:/data/inputs:ro
@@ -120,6 +121,8 @@ services:
       - redis
       - minio
       - configs-sync
+    deploy:
+      replicas: ${DISSMODEL_WORKERS:-1}
 
   # ── Streamlit CA Explorer ─────────────────────────────────────────────────
   streamlit-ca:

@@ -232,10 +232,21 @@ async def list_jobs(limit: int = 100, status: str | None = None):
 
 @app.delete("/job/{experiment_id}", dependencies=AUTH)
 async def cancel_job(experiment_id: str):
-    """Cancel a queued experiment."""
+    """
+    Cancel an experiment.
+
+    A queued one is taken out of the queue at once. A running one is
+    stopped by its worker within a few seconds; until then its status stays
+    ``running`` and the answer says the cancellation was requested.
+    """
     record = _load_record(experiment_id)
-    if record.status in ("completed", "failed"):
-        raise HTTPException(status_code=400, detail="Cannot cancel a completed or failed experiment")
+    if record.status in ("completed", "failed", "cancelled"):
+        raise HTTPException(status_code=400, detail=f"Cannot cancel a {record.status} experiment")
+    if record.status == "running":
+        redis_client.set(f"cancel:{experiment_id}", "1", ex=7 * 24 * 3600)
+        record.add_log("Cancellation requested via API")
+        _store_record(record)
+        return {"message": "Cancellation requested; the worker stops the job", "experiment_id": experiment_id}
     for queue in QUEUES:
         redis_client.lrem(queue, 0, experiment_id)
     record.status = "cancelled"
