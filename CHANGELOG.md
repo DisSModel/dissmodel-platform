@@ -7,8 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.2.0] — unreleased
 
+### Ecosystem (December 2026)
+
+Brings the platform in line with DisSModel 0.7.0, DisSLUCC 0.6.0 and DisSCube 0.6.1
+(the security and 0.6.6 work below came first).
+
+- Merged the core 0.7 branch and pinned `disslucc==0.6.0` and `disscube==0.6.1`
+  with `dissmodel==0.7.0`: with `disslucc==0.5.0` (which requires
+  `dissmodel<0.7`) the images did not build.
+- `model.package` is installed with a constraints file that pins every
+  distribution of the worker image; a package that asks for other versions
+  fails the job instead of downgrading `dissmodel` for every later job
+  (`DISSMODEL_PACKAGE_CONSTRAINTS=0` turns it off).
+- Streamlit explorers: one Dockerfile for CA, SysDyn and the new ABM app
+  (extensions 0.3.0 from PyPI, apps downloaded from the release commit and
+  checked by SHA-256, non-root); they did not build since the apps moved to
+  `examples/streamlit` in May 2026. nginx resolves them per request and no
+  longer depends on them; CI builds the three images.
+- Long jobs: the worker saves `running`, `started_at`, the worker id and the
+  current phase (`metrics.phase`) while the job runs; `DISSMODEL_JOB_TIMEOUT`
+  (default 24 h); `DELETE /job/{id}` stops a running job; jobs move to a
+  per-worker processing list and return to their queue if the worker stops
+  (heartbeat); `DISSMODEL_WORKERS` runs several workers.
+- File parameters (`demand_csv`, ...) given as `s3://` are downloaded before
+  the run; every file parameter's SHA-256 goes to `metrics.aux_inputs`, and a
+  reproduction reports `aux_inputs_identical`.
+- GeoTIFF inputs: band names come from the `name` tag, the band description
+  or the `VARIABLE` tag (DisSCube's export), and `band_map` renames them; a
+  DisSCube cube reached the model as `band_1`, `band_2`...
+- New bundled executor `disscube_pipeline`: builds a cell space from a
+  DisSCube pipeline file (fetch, run, export), with `run.json` in the record;
+  file sources only under `DISSMODEL_CUBE_FILE_ROOTS`.
+- GeoTIFF outputs get a QGIS copy (`output_qgis.tif`, COG with band
+  descriptions and nodata) and a style (`output_qgis.qml`); the model's own
+  output is unchanged (`DISSMODEL_QGIS_COPY=0` turns it off).
+- `DISSMODEL_JOB_MAX_MEMORY_MB`: optional memory limit per job.
+- Documentation of all of the above, and of reproducing a platform record
+  locally with `dissmodel verify` / `dissmodel reproduce`.
+
+### Core 0.7 (branch feat/0.2.0-core-0.7)
 ### Changed
 - Requires `dissmodel==0.7.0`. Environment recording and output comparison
   now come from the core (`dissmodel.executor.environment`,
@@ -28,6 +66,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `GET /job/{id}` and `POST /submit_job` return `code_version`,
   `model_commit`, `resolved_spec` and `parameters` (needs the 0.7.0
   `JobResponse`).
+
+### Security, fixes and DisSModel 0.6.6 (before December 2026)
 
 Brings the platform in line with DisSModel 0.6.6, DisSCube 0.6.0 and DisSLUCC 0.5.0.
 
