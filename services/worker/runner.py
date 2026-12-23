@@ -398,6 +398,25 @@ def job_timeout() -> float | None:
     return value if value > 0 else None
 
 
+def job_memory_limit() -> int | None:
+    """Bytes of address space a job may use, from ``DISSMODEL_JOB_MAX_MEMORY_MB``; None = no limit."""
+    raw = os.getenv("DISSMODEL_JOB_MAX_MEMORY_MB", "").strip()
+    try:
+        mb = int(raw) if raw else 0
+    except ValueError:
+        logger.warning(f"DISSMODEL_JOB_MAX_MEMORY_MB={raw!r} is not a whole number; no limit")
+        mb = 0
+    return mb * 1024 * 1024 if mb > 0 else None
+
+
+def _limit_memory(limit: int):
+    """preexec_fn for the job subprocess: cap its address space (Linux)."""
+    def apply() -> None:
+        import resource
+        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+    return apply
+
+
 def _stop(proc: subprocess.Popen) -> tuple[str, str]:
     """Terminate the job subprocess (kill after 10 s) and collect its output."""
     proc.terminate()
@@ -461,9 +480,11 @@ def run_experiment(
     last_phase = ""
 
     try:
+        memory = job_memory_limit()
         proc = subprocess.Popen(
             [sys.executable, "-m", "worker.job_runner", record_path],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+            preexec_fn=_limit_memory(memory) if memory else None,  # noqa: PLW1509
         )
         while True:
             try:
@@ -496,6 +517,8 @@ def run_experiment(
 
         if proc.returncode != 0:
             record.status = "failed"
+            if memory and "MemoryError" in stderr:
+                record.add_log(f"Out of memory: the job hit DISSMODEL_JOB_MAX_MEMORY_MB={memory // (1024 * 1024)}")
             record.add_log(f"Subprocess failed:\n{stderr}")
             logger.error(f"job_runner stderr:\n{stderr}")
             raise RuntimeError(stderr)

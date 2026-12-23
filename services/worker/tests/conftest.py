@@ -47,6 +47,13 @@ name = "disscube_pipeline"
 class = "disscube_pipeline"
 executor_module = "worker.executors"
 """,
+    "toy_hungry": """
+[model]
+name = "toy_hungry"
+class = "toy_hungry"
+executor_module = "worker.tests.toy_executors"
+output_suffix = ".bin"
+""",
     "toy_tiff": """
 [model]
 name = "toy_tiff"

@@ -61,6 +61,24 @@ class ToyTiffExecutor(ModelExecutor):
         return record
 
 
+class ToyHungryExecutor(ModelExecutor):
+    """Allocates parameters['mb'] megabytes in run() (memory limit tests)."""
+
+    name = "toy_hungry"
+
+    def load(self, record):
+        return None
+
+    def run(self, data, record):
+        block = np.ones(int(record.parameters.get("mb", 10)) * 1024 * 1024 // 8)
+        return np.array([block.sum()])
+
+    def save(self, result, record):
+        record.artifacts["output"] = write_bytes(result.tobytes(), record.output_path)
+        record.status = "completed"
+        return record
+
+
 class ToySleepExecutor(ModelExecutor):
     """Sleeps in run() for parameters['seconds'] (default 30): long jobs."""
 

@@ -622,3 +622,20 @@ def test_disscube_pipeline_refuses_files_outside_the_roots(platform_env, tmp_pat
     with pytest.raises(ValueError, match="outside"):
         check_file_sources(f'[[source]]\nid = "x"\ntype = "file"\npath = "{QUICKSTART}/../../x.tif"\n')
     check_file_sources(f'[[source]]\nid = "x"\ntype = "file"\npath = "{QUICKSTART}/landuse.tif"\n')
+
+
+# ── Memory limit per job ──────────────────────────────────────────────────────
+
+def test_job_memory_limit(platform_env, monkeypatch):
+    from worker import runner
+
+    record = run_experiment(_submit("toy_hungry", parameters={"mb": 50}))
+    assert record.status == "completed"
+
+    # The job's own imports (numpy, rasterio, GDAL) take a few hundred MB of
+    # address space; 2 GB leaves room for them but not for a 4 GB array.
+    monkeypatch.setenv("DISSMODEL_JOB_MAX_MEMORY_MB", "2048")
+    record = _submit("toy_hungry", parameters={"mb": 4096})
+    with pytest.raises(RuntimeError):
+        runner.run_experiment(record)
+    assert any("Out of memory" in line for line in record.logs)
