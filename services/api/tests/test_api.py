@@ -238,7 +238,7 @@ def test_health_hides_internal_errors(api, monkeypatch):
 
 # dissmodel-platform 0.2.0: GET /job/{id} carries the provenance the QGIS plugin reads.
 def test_job_response_carries_provenance(api):
-    client, _, main = api
+    client, _, _main = api
     exp = _submit(client)
     job = client.get(f"/job/{exp}").json()
     from worker.runner import _code_version

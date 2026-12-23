@@ -15,6 +15,7 @@ import posixpath
 import sys
 from pathlib import Path
 
+
 def artifact_dir(output_path: str | None) -> str:
     """
     Folder for the side artifacts (profiling report, record JSON): the
