@@ -13,6 +13,7 @@ import os
 import pkgutil
 import posixpath
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -77,6 +78,51 @@ def import_executor_module(name: str) -> None:
             importlib.import_module(f"{name}.{info.name}")
 
 
+AUX_INPUTS_KEY = "aux_inputs"
+
+
+def stage_aux_inputs(record, workdir: str) -> dict:
+    """
+    Make the files named in ``record.parameters`` readable by any executor
+    and put their checksums in the record.
+
+    A top-level parameter whose value is an ``s3://`` URI is downloaded to
+    ``workdir`` and the parameter points to the local copy while the job
+    runs; a value that is an existing local file is only hashed. Either way
+    ``record.metrics['aux_inputs'][key]`` gets ``{"uri", "sha256"}``.
+
+    Executors read side files such as DisSLUCC's ``demand_csv`` with plain
+    ``Path.read_text()``, so an ``s3://`` value failed, and neither kind
+    of file was in the record. Returns the original values, to put back
+    with ``restore_parameters`` after the run.
+    """
+    from dissmodel.io._utils import resolve_uri, sha256_file
+
+    originals: dict = {}
+    aux: dict = {}
+    for key, value in list(record.parameters.items()):
+        if not isinstance(value, str):
+            continue
+        if value.startswith("s3://"):
+            content, sha = resolve_uri(value)
+            local = Path(workdir) / f"{key}__{posixpath.basename(value) or 'file'}"
+            local.write_bytes(content)
+            originals[key] = value
+            record.parameters[key] = str(local)
+            aux[key] = {"uri": value, "sha256": sha}
+        elif os.path.isfile(value):
+            aux[key] = {"uri": value, "sha256": sha256_file(value)}
+    if aux:
+        record.metrics[AUX_INPUTS_KEY] = aux
+        record.add_log("Auxiliary inputs: " + ", ".join(f"{k}={v['sha256'][:12]}" for k, v in aux.items()))
+    return originals
+
+
+def restore_parameters(record, originals: dict) -> None:
+    """Put the ``s3://`` URIs back in ``record.parameters`` (the record keeps what was asked)."""
+    record.parameters.update(originals)
+
+
 def _phase_writer():
     """
     ``on_phase`` callback that writes the current phase to
@@ -120,7 +166,12 @@ def main(record_path: str) -> None:
 
     try:
         # metrics["environment"] and peak_rss_mb are recorded by execute_lifecycle (dissmodel>=0.7).
-        record, timings = execute_lifecycle(executor, record, on_phase=_phase_writer())
+        with tempfile.TemporaryDirectory(prefix="dissmodel-aux-") as workdir:
+            originals = stage_aux_inputs(record, workdir)
+            try:
+                record, timings = execute_lifecycle(executor, record, on_phase=_phase_writer())
+            finally:
+                restore_parameters(record, originals)
 
         base_dir      = artifact_dir(record.output_path)
         short_id      = record.experiment_id[:8]

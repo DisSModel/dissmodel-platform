@@ -82,8 +82,27 @@ def _compare_with_original(record: ExperimentRecord) -> None:
         record.add_log(f"Warning: cannot compare with the original: {exc}")
         return
     result = compare_outputs(original, record, record.metrics.get(REPRODUCTION_ATOL_KEY))
+    changed = aux_inputs_changed(original, record)
+    if changed is not None:
+        result["aux_inputs_identical"] = not changed
+        if changed:
+            record.add_log(f"Warning: auxiliary inputs differ from the original: {', '.join(changed)}")
     record.metrics["reproduction"] = result
     record.add_log(summary(result))
+
+
+def aux_inputs_changed(original: ExperimentRecord, record: ExperimentRecord) -> list[str] | None:
+    """
+    Keys of ``metrics['aux_inputs']`` whose checksum differs between the two
+    runs (missing on one side counts as different); None when the original
+    recorded none.
+    """
+    before = original.metrics.get("aux_inputs") or {}
+    if not before:
+        return None
+    after = record.metrics.get("aux_inputs") or {}
+    keys = sorted(set(before) | set(after))
+    return [k for k in keys if (before.get(k) or {}).get("sha256") != (after.get(k) or {}).get("sha256")]
 
 
 def _processing_key(worker_id: str = WORKER_ID) -> str:

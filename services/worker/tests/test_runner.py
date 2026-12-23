@@ -443,3 +443,42 @@ def test_job_of_a_dead_worker_is_requeued(platform_env, fake_redis):
     again = worker_mod._load_record(record.experiment_id)
     assert again.status == "pending"
     assert any("Requeued" in line for line in again.logs)
+
+
+# ── Auxiliary inputs ──────────────────────────────────────────────────────────
+
+def test_local_aux_input_is_hashed(platform_env, tmp_path):
+    table = tmp_path / "demand.csv"
+    table.write_text("year,f\n2000,1\n")
+    record = run_experiment(_submit("toy_bytes", parameters={"table": str(table)}))
+    aux = record.metrics["aux_inputs"]["table"]
+    assert aux["uri"] == str(table)
+    import hashlib
+    assert aux["sha256"] == hashlib.sha256(table.read_bytes()).hexdigest()
+    assert record.parameters["table"] == str(table)
+
+
+def test_s3_aux_input_is_downloaded_and_restored(tmp_path, monkeypatch):
+    import dissmodel.io._utils as io_utils
+    from dissmodel.executor.schemas import ExperimentRecord
+
+    from worker.job_runner import restore_parameters, stage_aux_inputs
+
+    monkeypatch.setattr(io_utils, "resolve_uri", lambda uri, *a: (b"year,f\n", "abc123"))
+    record = ExperimentRecord(model_name="m", parameters={"demand_csv": "s3://dissmodel-inputs/d.csv", "n": 3})
+    originals = stage_aux_inputs(record, str(tmp_path))
+    local = record.parameters["demand_csv"]
+    assert local.startswith(str(tmp_path)) and Path(local).read_text() == "year,f\n"
+    assert record.metrics["aux_inputs"]["demand_csv"] == {"uri": "s3://dissmodel-inputs/d.csv", "sha256": "abc123"}
+    restore_parameters(record, originals)
+    assert record.parameters["demand_csv"] == "s3://dissmodel-inputs/d.csv"
+
+
+def test_reproduction_flags_changed_aux_inputs():
+    from dissmodel.executor.schemas import ExperimentRecord
+
+    a = ExperimentRecord(model_name="m", metrics={"aux_inputs": {"d": {"sha256": "1"}}})
+    b = ExperimentRecord(model_name="m", metrics={"aux_inputs": {"d": {"sha256": "2"}}})
+    assert worker_mod.aux_inputs_changed(a, b) == ["d"]
+    assert worker_mod.aux_inputs_changed(a, a) == []
+    assert worker_mod.aux_inputs_changed(ExperimentRecord(model_name="m"), b) is None

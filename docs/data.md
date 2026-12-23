@@ -12,7 +12,22 @@ A job names its input in `input_dataset`. The executor reads it (in DisSModel, w
 
 The record keeps the URI and the input's SHA-256 (`source.checksum`, filled by the executor). The checksum is what identifies the input: a URI can point to different content later.
 
-Parameters that name files (for example DisSLUCC's `demand_csv`) are read by the executor as given; check in the executor's documentation which kinds of path it accepts. DisSLUCC 0.5.0 reads `demand_csv` from a local path only.
+### Auxiliary files (`demand_csv` and others)
+
+A job parameter can name a file besides the main input, as DisSLUCC's `demand_csv` does. The worker handles every top-level parameter whose value is a file:
+
+- `s3://...`: downloaded to a temporary folder before the run; the executor reads the local copy, so it works even with executors that only read local paths (DisSLUCC reads `demand_csv` with `Path.read_text()`). The record keeps the `s3://` URI.
+- a local path that exists (`/data/inputs/...`): used as is.
+
+Either way the record gets `metrics['aux_inputs'][<parameter>] = {"uri": ..., "sha256": ...}`, and a reproduction says in `metrics['reproduction']['aux_inputs_identical']` whether those files were the same. So a client that only uses the API can upload the demand table with `POST /data/upload` and pass its `s3://` URI:
+
+```json
+{"model_name": "lucc_continuous",
+ "input_dataset": "s3://dissmodel-inputs/lab1/csAC.zip",
+ "parameters": {"demand_csv": "s3://dissmodel-inputs/lab1/demand_lab1.csv"}}
+```
+
+`https://` values are not downloaded (an executor may treat them as text).
 
 ## Uploading
 
