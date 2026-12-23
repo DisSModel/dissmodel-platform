@@ -163,3 +163,17 @@ def test_download_bad_key_is_refused(api):
     client, _, _ = api
     for uri in ("s3://dissmodel-outputs/", "s3://dissmodel-outputs/../x", "s3://dissmodel-outputs//x"):
         assert client.get("/download", params={"uri": uri}).status_code == 400, uri
+
+
+# ── API keys ──────────────────────────────────────────────────────────────────
+
+def test_placeholder_and_blank_keys_are_ignored(api):
+    _, _, main = api
+    assert main._load_keys("change-me, ,a,b ") == {"a", "b"}
+    assert main._load_keys("change-me") == set()
+
+
+def test_missing_key_is_refused(api):
+    client, _, _ = api
+    r = client.get("/models", headers={"X-API-Key": ""})
+    assert r.status_code == 403

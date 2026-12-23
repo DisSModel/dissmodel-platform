@@ -36,7 +36,7 @@ services:
     environment:
       - MINIO_ENDPOINT=minio:9000
       - MINIO_ACCESS_KEY=${MINIO_ROOT_USER:-inpe_admin}
-      - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD:-inpe_secret_2024}
+      - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env (openssl rand -hex 32)}
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - API_ENDPOINT=http://api:8000
@@ -71,10 +71,10 @@ services:
       - REDIS_PORT=6379
       - MINIO_ENDPOINT=minio:9000
       - MINIO_ACCESS_KEY=${MINIO_ROOT_USER:-inpe_admin}
-      - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD:-inpe_secret_2024}
+      - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env (openssl rand -hex 32)}
       - MINIO_URL=${MINIO_URL:-http://localhost/dissmodel/minio}
       - DISSMODEL_LOG_LEVEL=${DISSMODEL_LOG_LEVEL:-INFO}
-      - API_KEYS=${API_KEYS:-dev-key}
+      - API_KEYS=${API_KEYS:?set API_KEYS in .env (one key per person)}
       - CONFIGS_PATH=/configs
     env_file:
       - .env
@@ -108,7 +108,7 @@ services:
       - REDIS_PORT=6379
       - MINIO_ENDPOINT=minio:9000
       - MINIO_ACCESS_KEY=${MINIO_ROOT_USER:-inpe_admin}
-      - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD:-inpe_secret_2024}
+      - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env (openssl rand -hex 32)}
       - DISSMODEL_LOG_LEVEL=${DISSMODEL_LOG_LEVEL:-INFO}
       - CONFIGS_PATH=/configs
     env_file:
@@ -155,12 +155,16 @@ services:
     container_name: dissmodel-minio
     restart: unless-stopped
     command: server /data --console-address ":9001"
+    # The console is not behind nginx: it takes the root password. It listens
+    # on the server's loopback only; reach it through an SSH tunnel:
+    #   ssh -L 19001:127.0.0.1:19001 <server>  →  http://localhost:19001
+    ports:
+      - "127.0.0.1:19001:9001"
     volumes:
       - minio-data:/data
     environment:
       - MINIO_ROOT_USER=${MINIO_ROOT_USER:-inpe_admin}
-      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:-inpe_secret_2024}
-      - MINIO_BROWSER_REDIRECT_URL=${MINIO_BROWSER_REDIRECT_URL:-http://localhost/dissmodel/minio/ui}
+      - MINIO_ROOT_PASSWORD=${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env (openssl rand -hex 32)}
     env_file:
       - .env
     networks:

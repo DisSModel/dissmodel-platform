@@ -20,13 +20,25 @@ if ! command -v docker-compose &> /dev/null && ! docker compose version &> /dev/
     exit 1
 fi
 
+if ! command -v openssl &> /dev/null; then
+    echo "❌ openssl is not installed; it is needed to generate the secrets in .env."
+    exit 1
+fi
+
 echo "✅ Docker and Docker Compose found"
 
 # Create .env if not exists
 if [ ! -f .env ]; then
     echo "📝 Creating .env from .env.example..."
     cp .env.example .env
-    echo "✅ .env created. Please review and adjust values."
+    chmod 600 .env
+    # Fill the empty secrets with random values.
+    for var in MINIO_ROOT_PASSWORD API_KEYS JUPYTER_TOKEN; do
+        sed -i.bak "s|^${var}=$|${var}=$(openssl rand -hex 32)|" .env
+    done
+    rm -f .env.bak
+    echo "✅ .env created with random MINIO_ROOT_PASSWORD, API_KEYS and JUPYTER_TOKEN."
+    echo "   Your API key and Jupyter token are in .env. Review the other values."
 else
     echo "✅ .env already exists"
 fi
@@ -53,6 +65,6 @@ echo "   1. Review .env file and adjust credentials"
 echo "   2. Run: docker compose up -d"
 echo "   3. Access JupyterLab: http://localhost:8888"
 echo "   4. Access API Docs:   http://localhost:8000/docs"
-echo "   5. Access MinIO:      http://localhost:9001"
+echo "   5. Access MinIO:      http://localhost:19001"
 echo ""
 echo "═══════════════════════════════════════════════════════════"

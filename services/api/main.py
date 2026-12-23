@@ -50,11 +50,32 @@ QUEUES = ("queue:high", "queue:normal", "queue:low")
 # ── Auth ──────────────────────────────────────────────────────────────────────
 
 _API_KEY_HEADER = APIKeyHeader(name="X-API-Key", auto_error=True)
-_VALID_KEYS     = set(os.getenv("API_KEYS", "dev-key").split(","))
+
+# Values of .env.example and of old docs that must never open the API.
+_PLACEHOLDER_KEYS = frozenset({"change-me", "changeme", "xxx"})
+
+
+def _load_keys(raw: str) -> set[str]:
+    """Keys from API_KEYS: comma-separated, blanks and placeholders dropped."""
+    keys = {k.strip() for k in raw.split(",")}
+    placeholders = keys & _PLACEHOLDER_KEYS
+    if placeholders:
+        logger.error("API_KEYS contains placeholder values that are ignored: %s", sorted(placeholders))
+    return {k for k in keys if k and k not in _PLACEHOLDER_KEYS}
+
+
+_VALID_KEYS = _load_keys(os.getenv("API_KEYS", "dev-key"))
+if not _VALID_KEYS:
+    logger.error("API_KEYS has no usable key: every authenticated route will answer 403")
 
 
 async def require_api_key(key: str = Depends(_API_KEY_HEADER)) -> str:
-    if key not in _VALID_KEYS:
+    # Compare against every key in constant time, so the answer time does
+    # not tell how much of a guess was right.
+    matched = False
+    for valid in _VALID_KEYS:
+        matched |= hmac.compare_digest(key.encode(), valid.encode())
+    if not matched:
         raise HTTPException(status_code=403, detail="Invalid API key")
     return key
 
