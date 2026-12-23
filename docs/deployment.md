@@ -21,7 +21,7 @@ docker compose -f docker-compose.prod.yml up -d --build
 | `/dissmodel/api/` | API (OpenAPI page at `/dissmodel/api/docs`) |
 | `/dissmodel/jupyter/` | JupyterLab |
 | `/dissmodel/minio/` | MinIO API (presigned download links) |
-| `/dissmodel/ca/`, `/dissmodel/sysdyn/` | Streamlit explorers for `dissmodel-ca` and `dissmodel-sysdyn` |
+| `/dissmodel/ca/`, `/dissmodel/sysdyn/`, `/dissmodel/abm/` | Streamlit explorers for `dissmodel-ca`, `dissmodel-sysdyn` and `dissmodel-abm` 0.3.0 (production stack only; nginx starts without them) |
 
 Before exposing it:
 
