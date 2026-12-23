@@ -13,8 +13,8 @@ Any class that implements DisSModel's `ModelExecutor` and is installed in the wo
 
 | Package | Version | Executors |
 |---|---|---|
-| `dissmodel` | 0.6.6 | core (`ModelExecutor`, `ExperimentRecord`) |
-| `disslucc` | 0.5.0 | `lucc_continuous`, `lucc_discrete`, `lucc_continuous_saturation` |
+| `dissmodel` | 0.7.0 | core (`ModelExecutor`, `ExperimentRecord`) |
+| `disslucc` | 0.6.0 | `lucc_continuous`, `lucc_discrete`, `lucc_continuous_saturation` |
 
 Other executors are installed from the `package` field of a model spec (see [Model registry](docs/registry.md)).
 

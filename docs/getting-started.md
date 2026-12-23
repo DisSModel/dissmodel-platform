@@ -133,7 +133,7 @@ curl -s -X POST http://localhost:8000/submit_job \
 ```
 
 !!! note "DisSModel/dissmodel-configs"
-    [DisSModel/dissmodel-configs](https://github.com/DisSModel/dissmodel-configs) registers the three DisSLUCC 0.5.0 executors (`lucc_continuous`, `lucc_discrete`, `lucc_continuous_saturation`). `lucc_continuous` there is the same spec as the example above.
+    [DisSModel/dissmodel-configs](https://github.com/DisSModel/dissmodel-configs) registers the three DisSLUCC 0.6.0 executors (`lucc_continuous`, `lucc_discrete`, `lucc_continuous_saturation`). `lucc_continuous` there is the same spec as the example above.
 
 See [Model registry](registry.md) for the spec format.
 

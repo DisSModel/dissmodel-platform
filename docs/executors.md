@@ -63,7 +63,7 @@ python -m my_package.my_executor run --toml model.toml --input data.zip --output
 
 | Package | `class` | Input |
 |---|---|---|
-| `disslucc` 0.5.0 (in the worker image) | `lucc_continuous` | vector (shapefile, GeoPackage, zipped shapefile) or GeoTIFF; continuous land use (CLUE-like allocation) |
+| `disslucc` 0.6.0 (in the worker image) | `lucc_continuous` | vector (shapefile, GeoPackage, zipped shapefile) or GeoTIFF; continuous land use (CLUE-like allocation) |
 | | `lucc_discrete` | the same; discrete land use (CLUE-S-like allocation) |
 | | `lucc_continuous_saturation` | GeoTIFF with named bands; allocation with saturation, by region |
 | [`brmangue-dissmodel`](https://github.com/DisSModel/brmangue-dissmodel) | see its documentation | installed through `package` |

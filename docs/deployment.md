@@ -51,7 +51,7 @@ Read from `.env` by Compose. `.env.example` lists them all with their defaults; 
 | `DISSMODEL_OUTPUT_ROOT` | API (sets each record's `output_path`) | `s3://dissmodel-outputs/experiments` |
 | `DISSMODEL_LOG_LEVEL` | API, worker | `INFO` |
 
-Set inside the Compose files: `CONFIGS_PATH` (`/configs`). The code also reads `REDIS_PASSWORD`, `WORKER_ID` and `MINIO_SECURE`. Leave `MINIO_SECURE` unset unless MinIO is served over TLS: `dissmodel` 0.6.6 treats any non-empty value, including `false`, as true.
+Set inside the Compose files: `CONFIGS_PATH` (`/configs`). The code also reads `REDIS_PASSWORD`, `WORKER_ID` and `MINIO_SECURE`. Leave `MINIO_SECURE` unset unless MinIO is served over TLS: `dissmodel` 0.7.0 treats any non-empty value, including `false`, as true.
 
 ## Resources
 
