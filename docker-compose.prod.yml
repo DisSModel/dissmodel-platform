@@ -11,8 +11,9 @@ services:
       - jupyter
       - api
       - minio
-      - streamlit-ca
-      - streamlit-sysdyn
+    # The Streamlit apps are not listed: nginx resolves them per request
+    # (services/nginx/nginx.conf), so an app that fails to build or start
+    # takes down only its own path, not the API and JupyterLab.
     networks:
       - dissmodel-net
 
@@ -97,7 +98,8 @@ services:
     build:
       context: ./services/worker
       dockerfile: Dockerfile
-    container_name: dissmodel-worker
+    # No container_name: several workers may run side by side
+    # (DISSMODEL_WORKERS in .env, or docker compose up --scale worker=N).
     restart: unless-stopped
     volumes:
       - ./data/inputs:/data/inputs:ro
@@ -119,18 +121,26 @@ services:
       - redis
       - minio
       - configs-sync
+    deploy:
+      replicas: ${DISSMODEL_WORKERS:-1}
 
   # ── Streamlit CA Explorer ─────────────────────────────────────────────────
   streamlit-ca:
     build:
-      context: ./services/streamlit-ca
-      dockerfile: Dockerfile
+      context: ./services/streamlit
+      args:
+        EXTENSION: "dissmodel-ca==0.3.0"
+        APP_URL: "https://raw.githubusercontent.com/DisSModel/dissmodel-ca/ce2be5d087a6415d59885e7ab7e0e29ca48afaa9/examples/streamlit/ca_all.py"
+        APP_SHA256: "0bc7b6e8dbfc0d77ddebd558073954a5ad0e2294c4286b71fdb088bc30c14bd9"
+        BASE_PATH: "/dissmodel/ca"
+    image: dissmodel-streamlit-ca
     container_name: dissmodel-streamlit-ca
     restart: unless-stopped
     networks:
       - dissmodel-net
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8501/dissmodel/ca/healthz"]
+      # python:3.11-slim has no curl.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/dissmodel/ca/_stcore/health', timeout=5)"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -138,14 +148,41 @@ services:
   # ── Streamlit SysDyn Explorer ─────────────────────────────────────────────
   streamlit-sysdyn:
     build:
-      context: ./services/streamlit-sysdyn
-      dockerfile: Dockerfile
+      context: ./services/streamlit
+      args:
+        EXTENSION: "dissmodel-sysdyn==0.3.0"
+        APP_URL: "https://raw.githubusercontent.com/DisSModel/dissmodel-sysdyn/893472ce5a76388126038398349ad5057fc4adf1/examples/streamlit/sysdyn_all.py"
+        APP_SHA256: "b9b943d2d59d6b6fc55a4bcca388cd64edf7fbaa524cbb530a353b22d99f6f74"
+        BASE_PATH: "/dissmodel/sysdyn"
+    image: dissmodel-streamlit-sysdyn
     container_name: dissmodel-streamlit-sysdyn
     restart: unless-stopped
     networks:
       - dissmodel-net
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8501/dissmodel/sysdyn/healthz"]
+      # python:3.11-slim has no curl.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/dissmodel/sysdyn/_stcore/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ── Streamlit ABM Explorer ────────────────────────────────────────────────
+  streamlit-abm:
+    build:
+      context: ./services/streamlit
+      args:
+        EXTENSION: "dissmodel-abm==0.3.0"
+        APP_URL: "https://raw.githubusercontent.com/DisSModel/dissmodel-abm/1cd72bd2d9a66a9e4028da5eab48a0316503a9f2/examples/streamlit/logo_explorer.py"
+        APP_SHA256: "442477327318ab9fdf47004bd9f55071bdf6a1f300f4c4441a3491a45bc7aa1f"
+        BASE_PATH: "/dissmodel/abm"
+    image: dissmodel-streamlit-abm
+    container_name: dissmodel-streamlit-abm
+    restart: unless-stopped
+    networks:
+      - dissmodel-net
+    healthcheck:
+      # python:3.11-slim has no curl.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/dissmodel/abm/_stcore/health', timeout=5)"]
       interval: 30s
       timeout: 10s
       retries: 3

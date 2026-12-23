@@ -235,3 +235,50 @@ def test_health_hides_internal_errors(api, monkeypatch):
     r = client.get("/health")
     assert r.status_code == 503
     assert "redis-internal" not in r.text
+
+# dissmodel-platform 0.2.0: GET /job/{id} carries the provenance the QGIS plugin reads.
+def test_job_response_carries_provenance(api):
+    client, _, _main = api
+    exp = _submit(client)
+    job = client.get(f"/job/{exp}").json()
+    from worker.runner import _code_version
+    assert job["code_version"] == _code_version()
+    assert job["model_commit"]
+    assert job["resolved_spec"]["model"]["class"] == "toy"
+    assert job["parameters"]["k"] == 2
+
+
+def test_reproduce_accepts_declared_tolerance(api):
+    client, _, main = api
+    exp = _submit(client)
+    original = main._load_record(exp)
+    original.status = "completed"
+    main._store_record(original)
+
+    new_id = client.post(f"/experiments/{exp}/reproduce?atol=1e-9").json()["experiment_id"]
+    assert client.get(f"/experiments/{new_id}").json()["metrics"]["reproduction_atol"] == 1e-9
+    plain_id = client.post(f"/experiments/{exp}/reproduce").json()["experiment_id"]
+    assert "reproduction_atol" not in client.get(f"/experiments/{plain_id}").json()["metrics"]
+
+
+# ── Cancelling a running job ──────────────────────────────────────────────────
+
+def test_cancel_running_job_asks_the_worker(api):
+    client, redis, main = api
+    exp = _submit(client)
+    record = main._load_record(exp)
+    record.status = "running"
+    main._store_record(record)
+
+    r = client.delete(f"/job/{exp}")
+    assert r.status_code == 200, r.text
+    assert "requested" in r.json()["message"]
+    assert redis.exists(f"cancel:{exp}")
+    assert main._load_record(exp).status == "running"   # the worker sets "cancelled"
+
+
+def test_cancel_twice_is_400(api):
+    client, _, _ = api
+    exp = _submit(client)
+    assert client.delete(f"/job/{exp}").status_code == 200
+    assert client.delete(f"/job/{exp}").status_code == 400

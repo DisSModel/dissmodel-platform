@@ -1,0 +1,4 @@
+# Shared by the Streamlit images; the extension itself is a build argument.
+dissmodel==0.7.0
+streamlit==1.69.0
+matplotlib==3.11.2

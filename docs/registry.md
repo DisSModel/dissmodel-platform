@@ -13,8 +13,8 @@ name             = "lucc_continuous"
 class            = "lucc_continuous"       # ExecutorRegistry key = the executor's `name`
 executor_module  = "disslucc.executors"    # imported so that the executor registers itself
 description      = "LUCC continuous simulation (CLUE-like, linear regression potential)"
-dissmodel        = ">=0.6.0,<0.7.0"        # dissmodel versions the model was written for
-# package        = "disslucc==0.5.0"       # installed before the run, if not in the image
+dissmodel        = ">=0.6.0,<0.8.0"        # dissmodel versions the model was written for
+# package        = "..."                   # only for an executor that is not in the worker image (see below)
 
 # Model fields: passed to the executor
 land_use_types   = ["f", "d", "outros"]
@@ -51,6 +51,9 @@ n_steps = 7
 | `output_suffix` | no | extension of `output_path` (default `.tif`) |
 
 Pin `package` to one version (`==` or a full commit hash). A branch name or a range makes the record unable to say which code ran; the platform logs a warning, and the installed version still appears in `metrics['environment']`.
+
+!!! note "`package` cannot change the worker"
+    pip runs with a constraints file that pins every distribution already in the worker image. A package may add dependencies, but one that asks for other versions of what is installed (for example `disslucc==0.5.0`, which asks for `dissmodel<0.7.0`) fails the job with pip's explanation instead of downgrading `dissmodel` for every later job. `DISSMODEL_PACKAGE_CONSTRAINTS=0` turns the constraints off. For an executor that is already in the worker image, leave `package` out or pin it to the installed version; the version that ran is recorded in `metrics['environment']`.
 
 ## Parameters
 

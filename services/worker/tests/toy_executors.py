@@ -59,3 +59,65 @@ class ToyTiffExecutor(ModelExecutor):
             record.artifacts["output"] = hashlib.sha256(f.read()).hexdigest()
         record.status = "completed"
         return record
+
+
+class ToyHungryExecutor(ModelExecutor):
+    """Allocates parameters['mb'] megabytes in run() (memory limit tests)."""
+
+    name = "toy_hungry"
+
+    def load(self, record):
+        return None
+
+    def run(self, data, record):
+        block = np.ones(int(record.parameters.get("mb", 10)) * 1024 * 1024 // 8)
+        return np.array([block.sum()])
+
+    def save(self, result, record):
+        record.artifacts["output"] = write_bytes(result.tobytes(), record.output_path)
+        record.status = "completed"
+        return record
+
+
+class ToySleepExecutor(ModelExecutor):
+    """Sleeps in run() for parameters['seconds'] (default 30): long jobs."""
+
+    name = "toy_sleep"
+
+    def load(self, record):
+        return np.zeros(1)
+
+    def run(self, data, record):
+        import time
+        time.sleep(float(record.parameters.get("seconds", 30)))
+        return data
+
+    def save(self, result, record):
+        uri = record.output_path or f"output_{record.experiment_id[:8]}.bin"
+        record.artifacts["output"] = write_bytes(result.tobytes(), uri)
+        record.output_path = uri
+        record.status = "completed"
+        return record
+
+
+class ToyBandsExecutor(ModelExecutor):
+    """Loads a GeoTIFF with dissmodel and records the band names it got."""
+
+    name = "toy_bands"
+
+    def load(self, record):
+        from dissmodel.io import load_dataset
+
+        (backend, _meta), checksum = load_dataset(record.source.uri, fmt="raster")
+        record.source.checksum = checksum
+        return backend
+
+    def run(self, data, record):
+        record.metrics["bands_seen"] = sorted(data.arrays)
+        return np.zeros(1)
+
+    def save(self, result, record):
+        uri = record.output_path
+        record.artifacts["output"] = write_bytes(result.tobytes(), uri)
+        record.status = "completed"
+        return record

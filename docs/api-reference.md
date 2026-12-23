@@ -11,7 +11,7 @@ Every route except `/` and `/health` needs the header `X-API-Key: <key>`, with a
 | `GET` | [`/job/{id}`](#get-jobid) | status summary |
 | `GET` | [`/experiments/{id}`](#get-experimentsid) | full record |
 | `GET` | [`/jobs`](#get-jobs) | list runs |
-| `DELETE` | [`/job/{id}`](#delete-jobid) | cancel a queued run |
+| `DELETE` | [`/job/{id}`](#delete-jobid) | cancel a queued or running run |
 | `POST` | [`/experiments/{id}/reproduce`](#post-experimentsidreproduce) | run again from the record |
 | `POST` | [`/experiments/{id}/publish`](#post-experimentsidpublish) | provenance package |
 | `GET` | [`/models`](#get-models), `/models/{name}` | registry |
@@ -79,7 +79,7 @@ The full [`ExperimentRecord`](experiment-record.md): spec, parameters, input, ou
 
 ### `DELETE /job/{id}`
 
-Marks a `pending` run as `cancelled` and removes it from the queue. A run that is already `running` is not interrupted. 400 for a run that is `completed` or `failed`.
+Marks a `pending` run as `cancelled` and removes it from the queue. For a `running` run it asks the worker to stop it: the answer says the cancellation was requested, the status stays `running` for a few seconds and then becomes `cancelled`. 400 for a run that is `completed`, `failed` or already `cancelled`.
 
 ## Reproduction and provenance
 

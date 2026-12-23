@@ -9,17 +9,13 @@ prints goes to stderr; stdout carries only the final record.
 from __future__ import annotations
 
 import importlib
-import importlib.metadata
 import os
 import pkgutil
-import platform
 import posixpath
+import shutil
 import sys
+import tempfile
 from pathlib import Path
-
-# Distributions whose versions are recorded with every run, besides the
-# one that provides the executor.
-RECORDED_DISTRIBUTIONS = ("dissmodel", "disscube", "disslucc", "numpy", "rasterio")
 
 
 def artifact_dir(output_path: str | None) -> str:
@@ -65,34 +61,6 @@ def profiling_report(name: str, record, timings: dict[str, float]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _distribution_of(executor_cls) -> str | None:
-    """Name of the installed distribution that provides the executor's module, if any."""
-    top = executor_cls.__module__.split(".", 1)[0]
-    dists = importlib.metadata.packages_distributions().get(top, [])
-    return dists[0] if dists else None
-
-
-def environment(executor_cls) -> dict:
-    """Versions of Python and of the packages that took part in the run."""
-    names = list(RECORDED_DISTRIBUTIONS)
-    dist = _distribution_of(executor_cls)
-    if dist and dist not in names:
-        names.append(dist)
-
-    versions = {}
-    for name in names:
-        try:
-            versions[name] = importlib.metadata.version(name)
-        except importlib.metadata.PackageNotFoundError:
-            continue
-    return {
-        "python":            platform.python_version(),
-        "executor":          f"{executor_cls.__module__}.{executor_cls.__qualname__}",
-        "executor_package":  dist,
-        "packages":          versions,
-    }
-
-
 def import_executor_module(name: str) -> None:
     """
     Import ``model.executor_module`` so its executors register themselves.
@@ -109,6 +77,158 @@ def import_executor_module(name: str) -> None:
     for info in pkgutil.iter_modules(mod.__path__):
         if not info.name.startswith("_"):
             importlib.import_module(f"{name}.{info.name}")
+
+
+AUX_INPUTS_KEY = "aux_inputs"
+
+
+def stage_aux_inputs(record, workdir: str) -> dict:
+    """
+    Make the files named in ``record.parameters`` readable by any executor
+    and put their checksums in the record.
+
+    A top-level parameter whose value is an ``s3://`` URI is downloaded to
+    ``workdir`` and the parameter points to the local copy while the job
+    runs; a value that is an existing local file is only hashed. Either way
+    ``record.metrics['aux_inputs'][key]`` gets ``{"uri", "sha256"}``.
+
+    Executors read side files such as DisSLUCC's ``demand_csv`` with plain
+    ``Path.read_text()``, so an ``s3://`` value failed, and neither kind
+    of file was in the record. Returns the original values, to put back
+    with ``restore_parameters`` after the run.
+    """
+    from dissmodel.io._utils import resolve_uri, sha256_file
+
+    originals: dict = {}
+    aux: dict = {}
+    for key, value in list(record.parameters.items()):
+        if not isinstance(value, str):
+            continue
+        if value.startswith("s3://"):
+            content, sha = resolve_uri(value)
+            local = Path(workdir) / f"{key}__{posixpath.basename(value) or 'file'}"
+            local.write_bytes(content)
+            originals[key] = value
+            record.parameters[key] = str(local)
+            aux[key] = {"uri": value, "sha256": sha}
+        elif os.path.isfile(value):
+            aux[key] = {"uri": value, "sha256": sha256_file(value)}
+    if aux:
+        record.metrics[AUX_INPUTS_KEY] = aux
+        record.add_log("Auxiliary inputs: " + ", ".join(f"{k}={v['sha256'][:12]}" for k, v in aux.items()))
+    return originals
+
+
+def restore_parameters(record, originals: dict) -> None:
+    """Put the ``s3://`` URIs back in ``record.parameters`` (the record keeps what was asked)."""
+    record.parameters.update(originals)
+
+
+RASTER_SUFFIXES = (".tif", ".tiff")
+
+
+def _band_names(ds, band_map: dict | None) -> tuple[list[str], list[str]]:
+    """
+    Names the platform gives the bands of an input GeoTIFF, and where each
+    came from.
+
+    dissmodel reads a band's name from its ``name`` tag and falls back to
+    ``band_<i>``. DisSCube (and most GIS tools) write the name as the band
+    description and, in DisSCube's case, the ``VARIABLE`` tag, so its cubes
+    reached the model as band_1, band_2... Here the name is the ``name``
+    tag, else the description, else ``VARIABLE``, else ``band_<i>``; then
+    ``band_map`` (model name -> dataset name) renames.
+    """
+    inverse = {str(v): str(k) for k, v in (band_map or {}).items()}
+    names, sources = [], []
+    for i in range(1, ds.count + 1):
+        tags = ds.tags(i)
+        desc = ds.descriptions[i - 1]
+        for source, value in (("name", tags.get("name")), ("description", desc),
+                              ("VARIABLE", tags.get("VARIABLE")), ("position", f"band_{i}")):
+            if value:
+                break
+        if value in inverse:
+            value, source = inverse[value], "band_map"
+        names.append(str(value))
+        sources.append(source)
+    return names, sources
+
+
+def normalize_raster_input(record, workdir: str) -> dict | None:
+    """
+    Give every band of a GeoTIFF input a ``name`` tag the executors read.
+
+    When all bands already have one and ``band_map`` renames nothing, the
+    input is used as is and None is returned. Otherwise a copy with the
+    tags set (pixels untouched) is written to ``workdir`` and
+    ``record.source.uri`` points to it during the run. Returns what
+    ``restore_input`` needs to put the original URI and checksum back.
+    """
+    uri = record.source.uri or ""
+    if not uri.lower().endswith(RASTER_SUFFIXES):
+        return None
+
+    import rasterio
+    from dissmodel.io._utils import resolve_uri, sha256_file
+
+    if uri.startswith(("s3://", "http://", "https://")):
+        content, original_sha = resolve_uri(uri)
+        local = Path(workdir) / ("input__" + posixpath.basename(uri))
+        local.write_bytes(content)
+    else:
+        local = Path(uri)
+        original_sha = sha256_file(uri)
+
+    with rasterio.open(local) as ds:
+        names, sources = _band_names(ds, record.band_map)
+    if all(src == "name" for src in sources):
+        return None
+
+    copy = Path(workdir) / ("named__" + posixpath.basename(uri))
+    if copy != local:
+        shutil.copyfile(local, copy)
+    with rasterio.open(copy, "r+") as ds:
+        for i, name in enumerate(names, start=1):
+            ds.update_tags(i, name=name)
+            if not ds.descriptions[i - 1]:
+                ds.set_band_description(i, name)
+
+    record.metrics["input_bands"] = {
+        "names": names,
+        "from": sources,
+        "named_copy_sha256": sha256_file(str(copy)),
+    }
+    record.add_log("Input band names: " + ", ".join(f"{n} ({s})" for n, s in zip(names, sources)))
+    saved = {"uri": uri, "sha256": original_sha}
+    record.source.uri = str(copy)
+    return saved
+
+
+def restore_input(record, saved: dict | None) -> None:
+    """The record names the file the user gave, with its checksum, not the copy."""
+    if saved:
+        record.source.uri = saved["uri"]
+        record.source.checksum = saved["sha256"]
+
+
+def _phase_writer():
+    """
+    ``on_phase`` callback that writes the current phase to
+    ``DISSMODEL_PROGRESS_FILE``, where the worker reads it while the job
+    runs (stdout is reserved for the final record).
+    """
+    path = os.getenv("DISSMODEL_PROGRESS_FILE")
+    if not path:
+        return None
+
+    def write(phase: str) -> None:
+        try:
+            Path(path).write_text(phase)
+        except OSError:
+            pass
+
+    return write
 
 
 def main(record_path: str) -> None:
@@ -134,13 +254,28 @@ def main(record_path: str) -> None:
     executor     = executor_cls()
 
     try:
-        record.metrics["environment"] = environment(executor_cls)
-        record, timings = execute_lifecycle(executor, record)
+        # metrics["environment"] and peak_rss_mb are recorded by execute_lifecycle (dissmodel>=0.7).
+        with tempfile.TemporaryDirectory(prefix="dissmodel-aux-") as workdir:
+            originals = stage_aux_inputs(record, workdir)
+            saved_input = normalize_raster_input(record, workdir)
+            try:
+                record, timings = execute_lifecycle(executor, record, on_phase=_phase_writer())
+            finally:
+                restore_parameters(record, originals)
+                restore_input(record, saved_input)
 
         base_dir      = artifact_dir(record.output_path)
         short_id      = record.experiment_id[:8]
         profiling_uri = f"{base_dir}/profiling_{short_id}.md"
         record_uri    = f"{base_dir}/{short_id}.record.json"
+
+        if os.getenv("DISSMODEL_QGIS_COPY", "1").strip().lower() not in ("0", "false", "no"):
+            try:
+                from worker.qgis_output import save_qgis_copy
+
+                save_qgis_copy(record, base_dir)
+            except Exception as exc:  # noqa: BLE001 — a side artifact must not fail a finished run
+                record.add_log(f"Warning: Could not save the QGIS copy: {exc}")
 
         report = profiling_report(getattr(executor_cls, "name", "Model"), record, timings)
         try:

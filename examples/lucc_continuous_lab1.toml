@@ -1,11 +1,12 @@
 # LuccME Lab 1 (csAC, Acre) with the DisSLUCC continuous executor.
 #
-# Copied from DisSLUCC 0.5.0, examples/dissmodel-configs/lucc_continuous.toml
+# Copied from DisSLUCC 0.5.0 (unchanged in 0.6.0), examples/dissmodel-configs/lucc_continuous.toml
 # (https://github.com/DisSModel/disslucc), without the `package` line:
-# disslucc==0.5.0 is already installed in the worker image.
+# disslucc==0.6.0 is already installed in the worker image.
 #
 # Used by examples/submit_lab1.py (inline job) and by docs/getting-started.md.
-# To register it instead, copy it to models/ in your dissmodel-configs repository.
+# Registered as models/lucc_continuous.toml in DisSModel/dissmodel-configs; to
+# register it in your own repository of specs, copy it to models/.
 #
 # demand_csv has no default; pass it in the job's parameters.
 
@@ -14,7 +15,7 @@ executor_module  = "disslucc.executors"
 name             = "lucc_continuous"
 class            = "lucc_continuous"
 description      = "LUCC continuous simulation (CLUE-like, linear regression potential)"
-dissmodel        = ">=0.6.0,<0.7.0"
+dissmodel        = ">=0.6.0,<0.8.0"
 
 # Model-level config read from spec (record.resolved_spec["model"]),
 # merged into record.parameters by the platform before run().

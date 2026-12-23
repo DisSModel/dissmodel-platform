@@ -4,6 +4,7 @@ the comment on top of the test says how.
 """
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import fakeredis
@@ -152,7 +153,7 @@ def test_reproduction_records_installed_version(platform_env):
     assert any("original ran with 0.0.1" in line for line in repro.logs)
 
 
-def _run_and_reproduce(fake_redis, monkeypatch, *, compress=None, offset=None):
+def _run_and_reproduce(fake_redis, monkeypatch, *, compress=None, offset=None, atol=None):
     original = _submit("toy_tiff")
     worker_mod._save_record(original)
     worker_mod.process_job(original.experiment_id)
@@ -164,7 +165,7 @@ def _run_and_reproduce(fake_redis, monkeypatch, *, compress=None, offset=None):
     if offset:
         monkeypatch.setenv("TOY_OFFSET", offset)
 
-    repro = build_reproduction(original)
+    repro = build_reproduction(original, atol=atol)
     worker_mod._save_record(repro)
     worker_mod.process_job(repro.experiment_id)
     return worker_mod._load_record(repro.experiment_id).metrics["reproduction"]
@@ -175,6 +176,7 @@ def test_reproduction_identical(platform_env, fake_redis, monkeypatch):
     result = _run_and_reproduce(fake_redis, monkeypatch)
     assert result["file_identical"] is True
     assert result["values_identical"] is True
+    assert result["verdict"] == "identical"
 
 
 def test_reproduction_same_values_different_file(platform_env, fake_redis, monkeypatch):
@@ -182,11 +184,32 @@ def test_reproduction_same_values_different_file(platform_env, fake_redis, monke
     result = _run_and_reproduce(fake_redis, monkeypatch, compress="lzw")
     assert result["file_identical"] is False
     assert result["values_identical"] is True
+    assert result["verdict"] == "values_identical"
 
 
 def test_reproduction_detects_different_values(platform_env, fake_redis, monkeypatch):
     result = _run_and_reproduce(fake_redis, monkeypatch, offset="1e-6")
     assert result["values_identical"] is False
+    assert result["verdict"] == "differs"      # no tolerance declared: never "equivalent"
+
+
+def test_reproduction_equivalent_only_with_declared_tolerance(platform_env, fake_redis, monkeypatch):
+    result = _run_and_reproduce(fake_redis, monkeypatch, offset="1e-6", atol=1e-3)
+    assert result["verdict"] == "equivalent"
+    assert result["levels"]["tolerance"] is True
+    assert 0 < result["max_abs_diff"] < 1e-5      # float32 rounds the 1e-6 offset
+
+
+def test_reproduction_tolerance_too_tight_still_differs(platform_env, fake_redis, monkeypatch):
+    result = _run_and_reproduce(fake_redis, monkeypatch, offset="1e-6", atol=1e-9)
+    assert result["verdict"] == "differs"
+
+
+def test_reproduction_records_environment_with_native_libs(platform_env):
+    record = run_experiment(_submit("toy_tiff"))
+    native = record.metrics["environment"]["native"]
+    assert set(native) == {"gdal", "geos", "proj"}
+    assert "peak_rss_mb" in record.metrics or sys.platform == "win32"
 
 
 # ── Settings ──────────────────────────────────────────────────────────────────
@@ -236,7 +259,7 @@ def test_dissmodel_requirement_is_checked(platform_env):
     assert not any("requires dissmodel" in line for line in record.logs)
 
     path = platform_env["configs"] / "models" / "toy_spec_fields.toml"
-    path.write_text(path.read_text().replace(">=0.6.0,<0.7.0", ">=9"))
+    path.write_text(path.read_text().replace(">=0.6.0,<0.8.0", ">=9"))
     record = _submit("toy_spec_fields")
     assert any("requires dissmodel >=9" in line for line in record.logs)
 
@@ -273,3 +296,374 @@ def test_inline_check_allows_configured_modules(monkeypatch):
         check_inline_spec(spec)
     monkeypatch.setenv("DISSMODEL_INLINE_MODULES", "worker.tests")
     check_inline_spec(spec)
+
+
+# ── Package installation ──────────────────────────────────────────────────────
+
+def test_image_constraints_pin_the_core():
+    from worker.runner import image_constraints
+
+    pins = image_constraints()
+    assert any(p.startswith("dissmodel==") for p in pins)
+    assert not any(p.startswith(("pip==", "setuptools==")) for p in pins)
+
+
+def test_package_install_uses_constraints(monkeypatch):
+    import subprocess as sp
+
+    from worker import runner
+
+    seen = {}
+
+    def fake_run(cmd, **kwargs):
+        seen["cmd"] = cmd
+        seen["constraints"] = Path(cmd[cmd.index("-c") + 1]).read_text()
+        return sp.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    runner._ensure_package({"model": {"package": "pkg==1.0"}})
+    assert "-c" in seen["cmd"]
+    assert "dissmodel==" in seen["constraints"]
+
+
+def test_package_conflict_explains_the_image(monkeypatch):
+    import subprocess as sp
+
+    from worker import runner
+
+    def fake_run(cmd, **kwargs):
+        return sp.CompletedProcess(cmd, 1, "", "ERROR: ResolutionImpossible: dissmodel<0.7")
+
+    monkeypatch.setattr(runner.subprocess, "run", fake_run)
+    with pytest.raises(RuntimeError, match="worker image"):
+        runner._ensure_package({"model": {"package": "old==0.1"}})
+
+
+def test_package_constraints_can_be_turned_off(monkeypatch):
+    import subprocess as sp
+
+    from worker import runner
+
+    seen = {}
+    monkeypatch.setenv("DISSMODEL_PACKAGE_CONSTRAINTS", "0")
+    monkeypatch.setattr(runner.subprocess, "run",
+                        lambda cmd, **kw: seen.setdefault("cmd", cmd) and sp.CompletedProcess(cmd, 0, "", ""))
+    runner._ensure_package({"model": {"package": "pkg==1.0"}})
+    assert "-c" not in seen["cmd"]
+
+
+# ── Long jobs: state, progress, timeout, cancel, queue ────────────────────────
+
+def test_running_state_and_phases_are_saved(platform_env, fake_redis, monkeypatch):
+    from worker import runner
+
+    states = []
+    original = worker_mod._save_record
+
+    def spy(record):
+        states.append((record.status, record.metrics.get("phase")))
+        original(record)
+
+    monkeypatch.setattr(worker_mod, "_save_record", spy)
+    monkeypatch.setattr(runner, "POLL_SECONDS", 0.2)
+    record = _submit("toy_sleep", parameters={"seconds": 1.5})
+    original(record)
+
+    worker_mod.process_job(record.experiment_id)
+
+    assert states[0] == ("running", None)
+    assert ("running", "run") in states
+    final = worker_mod._load_record(record.experiment_id)
+    assert final.status == "completed"
+    assert final.metrics["started_at"] and final.metrics["finished_at"]
+    assert final.metrics["worker"] == worker_mod.WORKER_ID
+
+
+def test_job_timeout_stops_the_subprocess(platform_env, monkeypatch):
+    from worker import runner
+
+    record = _submit("toy_sleep", parameters={"seconds": 30})
+    with pytest.raises(runner.JobTimedOut):
+        runner.run_experiment(record, timeout=1, poll_seconds=0.2)
+    assert record.status == "failed"
+    assert any("Timed out" in line for line in record.logs)
+
+
+def test_timeout_setting(monkeypatch):
+    from worker.runner import DEFAULT_JOB_TIMEOUT, job_timeout
+
+    monkeypatch.delenv("DISSMODEL_JOB_TIMEOUT", raising=False)
+    assert job_timeout() == DEFAULT_JOB_TIMEOUT
+    monkeypatch.setenv("DISSMODEL_JOB_TIMEOUT", "0")
+    assert job_timeout() is None
+    monkeypatch.setenv("DISSMODEL_JOB_TIMEOUT", "90")
+    assert job_timeout() == 90
+
+
+def test_running_job_can_be_cancelled(platform_env, fake_redis, monkeypatch):
+    from worker import runner
+
+    monkeypatch.setattr(runner, "POLL_SECONDS", 0.2)
+    record = _submit("toy_sleep", parameters={"seconds": 30})
+    worker_mod._save_record(record)
+    fake_redis.set(f"cancel:{record.experiment_id}", "1")
+
+    worker_mod.process_job(record.experiment_id)
+
+    final = worker_mod._load_record(record.experiment_id)
+    assert final.status == "cancelled"
+    assert not fake_redis.exists(f"cancel:{record.experiment_id}")
+
+
+def test_claim_moves_and_release_removes(fake_redis):
+    fake_redis.lpush("queue:low", "c")
+    fake_redis.lpush("queue:normal", "b")
+    fake_redis.lpush("queue:high", "a")
+    assert worker_mod.claim_next() == "a"
+    assert fake_redis.lrange(worker_mod._processing_key(), 0, -1) == ["a"]
+    worker_mod.release("a")
+    assert fake_redis.lrange(worker_mod._processing_key(), 0, -1) == []
+    assert [worker_mod.claim_next(), worker_mod.claim_next(), worker_mod.claim_next()] == ["b", "c", None]
+
+
+def test_job_of_a_dead_worker_is_requeued(platform_env, fake_redis):
+    record = _submit("toy_bytes")
+    record.status = "running"
+    worker_mod._save_record(record)
+    fake_redis.lpush("queue:processing:dead-worker", record.experiment_id)
+    fake_redis.set(f"claim:{record.experiment_id}", "queue:high")
+
+    # A live worker's list is left alone.
+    fake_redis.lpush("queue:processing:busy-worker", "other")
+    fake_redis.set("worker:alive:busy-worker", "now", ex=60)
+
+    assert worker_mod.recover_orphans() == [record.experiment_id]
+    assert fake_redis.lrange("queue:high", 0, -1) == [record.experiment_id]
+    assert fake_redis.lrange("queue:processing:busy-worker", 0, -1) == ["other"]
+    again = worker_mod._load_record(record.experiment_id)
+    assert again.status == "pending"
+    assert any("Requeued" in line for line in again.logs)
+
+
+# ── Auxiliary inputs ──────────────────────────────────────────────────────────
+
+def test_local_aux_input_is_hashed(platform_env, tmp_path):
+    table = tmp_path / "demand.csv"
+    table.write_text("year,f\n2000,1\n")
+    record = run_experiment(_submit("toy_bytes", parameters={"table": str(table)}))
+    aux = record.metrics["aux_inputs"]["table"]
+    assert aux["uri"] == str(table)
+    import hashlib
+    assert aux["sha256"] == hashlib.sha256(table.read_bytes()).hexdigest()
+    assert record.parameters["table"] == str(table)
+
+
+def test_s3_aux_input_is_downloaded_and_restored(tmp_path, monkeypatch):
+    import dissmodel.io._utils as io_utils
+    from dissmodel.executor.schemas import ExperimentRecord
+
+    from worker.job_runner import restore_parameters, stage_aux_inputs
+
+    monkeypatch.setattr(io_utils, "resolve_uri", lambda uri, *a: (b"year,f\n", "abc123"))
+    record = ExperimentRecord(model_name="m", parameters={"demand_csv": "s3://dissmodel-inputs/d.csv", "n": 3})
+    originals = stage_aux_inputs(record, str(tmp_path))
+    local = record.parameters["demand_csv"]
+    assert local.startswith(str(tmp_path)) and Path(local).read_text() == "year,f\n"
+    assert record.metrics["aux_inputs"]["demand_csv"] == {"uri": "s3://dissmodel-inputs/d.csv", "sha256": "abc123"}
+    restore_parameters(record, originals)
+    assert record.parameters["demand_csv"] == "s3://dissmodel-inputs/d.csv"
+
+
+def test_reproduction_flags_changed_aux_inputs():
+    from dissmodel.executor.schemas import ExperimentRecord
+
+    a = ExperimentRecord(model_name="m", metrics={"aux_inputs": {"d": {"sha256": "1"}}})
+    b = ExperimentRecord(model_name="m", metrics={"aux_inputs": {"d": {"sha256": "2"}}})
+    assert worker_mod.aux_inputs_changed(a, b) == ["d"]
+    assert worker_mod.aux_inputs_changed(a, a) == []
+    assert worker_mod.aux_inputs_changed(ExperimentRecord(model_name="m"), b) is None
+
+
+# ── GeoTIFF band names (disscube → model) ─────────────────────────────────────
+
+def _cube_like_tiff(path, names, *, descriptions=True, variable=True, name_tag=False):
+    """GeoTIFF written the way disscube's export does: description + VARIABLE tag."""
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    with rasterio.open(path, "w", driver="GTiff", height=4, width=4, count=len(names),
+                       dtype="float64", crs="EPSG:4326", transform=from_origin(0, 4, 1, 1)) as dst:
+        for i, name in enumerate(names, start=1):
+            dst.write(np.full((4, 4), float(i)), i)
+            if descriptions:
+                dst.set_band_description(i, name)
+            if variable:
+                dst.update_tags(i, VARIABLE=name)
+            if name_tag:
+                dst.update_tags(i, name=name)
+    return str(path)
+
+
+def test_cube_band_descriptions_reach_the_model(platform_env, tmp_path):
+    import hashlib
+
+    tif = _cube_like_tiff(tmp_path / "cube.tif", ["f", "d", "mask"])
+    record = run_experiment(build_record(JobRequest(model_name="toy_bands", input_dataset=tif)))
+    assert record.status == "completed"
+    assert record.metrics["bands_seen"] == ["d", "f", "mask"]
+    assert record.metrics["input_bands"]["from"] == ["description"] * 3
+    # The record names the user's file and its checksum, not the named copy.
+    assert record.source.uri == tif
+    assert record.source.checksum == hashlib.sha256(open(tif, "rb").read()).hexdigest()  # noqa: SIM115
+
+
+def test_variable_tag_and_band_map(platform_env, tmp_path):
+    tif = _cube_like_tiff(tmp_path / "v.tif", ["forest", "defor"], descriptions=False)
+    req = JobRequest(model_name="toy_bands", input_dataset=tif, band_map={"f": "forest", "d": "defor"})
+    record = run_experiment(build_record(req))
+    assert record.metrics["bands_seen"] == ["d", "f"]
+    assert record.metrics["input_bands"]["from"] == ["band_map", "band_map"]
+
+
+def test_named_tiff_is_used_as_is(platform_env, tmp_path):
+    tif = _cube_like_tiff(tmp_path / "n.tif", ["f", "d"], name_tag=True)
+    record = run_experiment(build_record(JobRequest(model_name="toy_bands", input_dataset=tif)))
+    assert record.metrics["bands_seen"] == ["d", "f"]
+    assert "input_bands" not in record.metrics
+
+
+# ── QGIS copy of GeoTIFF outputs ──────────────────────────────────────────────
+
+def test_geotiff_output_gets_a_qgis_copy(platform_env):
+    import rasterio
+
+    record = run_experiment(_submit("toy_tiff"))
+    assert record.status == "completed"
+    folder = Path(record.output_path).parent
+    assert {"output_qgis", "output_qgis_style"} <= set(record.artifacts)
+    with rasterio.open(folder / "output_qgis.tif") as ds:
+        assert ds.descriptions == ("band_1",)
+        assert ds.profile.get("tiled")
+    with rasterio.open(record.output_path) as raw, rasterio.open(folder / "output_qgis.tif") as cog:
+        assert (raw.read() == cog.read()).all()
+    qml = (folder / "output_qgis.qml").read_text()
+    assert '<rasterrenderer type="singlebandpseudocolor" band="1"' in qml
+
+
+def test_qgis_copy_can_be_turned_off(platform_env, monkeypatch):
+    monkeypatch.setenv("DISSMODEL_QGIS_COPY", "0")
+    record = run_experiment(_submit("toy_tiff"))
+    assert "output_qgis" not in record.artifacts
+
+
+def test_qgis_style_for_a_class_map(tmp_path):
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    from worker.qgis_output import band_names, style_qml
+
+    p = tmp_path / "classes.tif"
+    with rasterio.open(p, "w", driver="GTiff", height=4, width=4, count=1, dtype="uint8",
+                       crs="EPSG:4326", transform=from_origin(0, 4, 1, 1)) as dst:
+        dst.write(np.array([[1, 2, 3, 1]] * 4, dtype="uint8"), 1)
+        dst.update_tags(1, name="uso")
+    with rasterio.open(p) as ds:
+        assert band_names(ds) == ["uso"]
+        qml = style_qml(ds, band_names(ds))
+    assert 'type="paletted"' in qml and qml.count("paletteEntry") == 3
+
+
+# ── DisSCube pipeline jobs ────────────────────────────────────────────────────
+
+QUICKSTART = Path(__file__).parent / "data" / "quickstart"   # from disscube/examples/data (MIT)
+
+
+def _quickstart_pipeline(tmp_path, data_dir):
+    text = (
+        'schema = 1\nname = "quickstart"\n'
+        '[grid]\nname = "demo/300m"\ncrs = "EPSG:31983"\n'
+        "bbox = [570000.0, 9708000.0, 582000.0, 9720000.0]\nresolution = 300\n"
+        f'[[source]]\nid = "landuse"\ntype = "file"\npath = "{data_dir}/landuse.tif"\ncrs = "EPSG:31983"\n'
+        f'[[source]]\nid = "elevation"\ntype = "file"\npath = "{data_dir}/elevation.tif"\ncrs = "EPSG:31983"\n'
+        '[[derive]]\ntarget = "forest_pct"\nsource = "landuse"\noperator = "percentage"\nclass_code = 3\n'
+        '[[derive]]\ntarget = "elev_mean"\nsource = "elevation"\noperator = "mean"\n'
+    )
+    path = tmp_path / "quickstart.toml"
+    path.write_text(text)
+    return str(path)
+
+
+def test_disscube_pipeline_job_builds_a_cube(platform_env, tmp_path, monkeypatch):
+    import rasterio
+
+    monkeypatch.setenv("DISSMODEL_CUBE_FILE_ROOTS", str(QUICKSTART))
+    monkeypatch.setenv("DISSCUBE_CACHE_DIR", str(tmp_path / "cache"))
+    pipeline = _quickstart_pipeline(tmp_path, QUICKSTART)
+    record = run_experiment(build_record(JobRequest(model_name="disscube_pipeline", input_dataset=pipeline)))
+    assert record.status == "completed", record.logs[-5:]
+    with rasterio.open(record.output_path) as ds:
+        assert set(ds.descriptions) == {"forest_pct", "elev_mean"}
+    assert "disscube_run" in record.artifacts
+    assert record.metrics["disscube_run"]
+
+
+def test_disscube_pipeline_refuses_files_outside_the_roots(platform_env, tmp_path, monkeypatch):
+    from worker.executors.disscube_pipeline import check_file_sources
+
+    monkeypatch.setenv("DISSMODEL_CUBE_FILE_ROOTS", str(QUICKSTART))
+    with pytest.raises(ValueError, match="outside"):
+        check_file_sources('[[source]]\nid = "x"\ntype = "file"\npath = "/etc/passwd"\n')
+    with pytest.raises(ValueError, match="absolute"):
+        check_file_sources('[[source]]\nid = "x"\ntype = "file"\npath = "../x.tif"\n')
+    with pytest.raises(ValueError, match="outside"):
+        check_file_sources(f'[[source]]\nid = "x"\ntype = "file"\npath = "{QUICKSTART}/../../x.tif"\n')
+    check_file_sources(f'[[source]]\nid = "x"\ntype = "file"\npath = "{QUICKSTART}/landuse.tif"\n')
+
+
+# ── Memory limit per job ──────────────────────────────────────────────────────
+
+def test_job_memory_limit(platform_env, monkeypatch):
+    from worker import runner
+
+    record = run_experiment(_submit("toy_hungry", parameters={"mb": 50}))
+    assert record.status == "completed"
+
+    # The job's own imports (numpy, rasterio, GDAL) take a few hundred MB of
+    # address space; 2 GB leaves room for them but not for a 4 GB array.
+    monkeypatch.setenv("DISSMODEL_JOB_MAX_MEMORY_MB", "2048")
+    record = _submit("toy_hungry", parameters={"mb": 4096})
+    with pytest.raises(RuntimeError):
+        runner.run_experiment(record)
+    assert any("Out of memory" in line for line in record.logs)
+
+
+def test_qgis_copy_declares_disslucc_nodata(tmp_path):
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    from worker.qgis_output import make_qgis_copy
+
+    p = tmp_path / "lucc.tif"
+    with rasterio.open(p, "w", driver="GTiff", height=2, width=2, count=1, dtype="float32",
+                       crs="EPSG:4326", transform=from_origin(0, 2, 1, 1)) as dst:
+        dst.write(np.array([[-1, 0.2], [0.5, 1.0]], dtype="float32"), 1)
+        dst.update_tags(1, name="f")
+    data, qml = make_qgis_copy(str(p), str(tmp_path))
+    (tmp_path / "copy.tif").write_bytes(data)
+    with rasterio.open(tmp_path / "copy.tif") as ds:
+        assert ds.nodata == -1 and ds.descriptions == ("f",)
+    assert 'classificationMin="0.0"' in qml
+
+
+def test_disscube_downloaded_file_sources(monkeypatch, tmp_path):
+    from worker.executors.disscube_pipeline import check_file_sources
+
+    monkeypatch.setenv("DISSCUBE_CACHE_DIR", str(tmp_path))
+    url = 'url = "https://example.org/a.nc"\nsha256 = "00"\n'
+    check_file_sources(f'[[source]]\nid = "x"\ntype = "file"\npath = "netcdfs/a.nc"\n{url}')
+    for bad in ("../../etc/passwd", "/etc/passwd"):
+        with pytest.raises(ValueError, match="cache"):
+            check_file_sources(f'[[source]]\nid = "x"\ntype = "file"\npath = "{bad}"\n{url}')

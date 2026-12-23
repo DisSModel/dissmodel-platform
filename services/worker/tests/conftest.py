@@ -27,6 +27,33 @@ output_suffix = ".bin"
 [model.parameters]
 k = 2
 """,
+    "toy_sleep": """
+[model]
+name = "toy_sleep"
+class = "toy_sleep"
+executor_module = "worker.tests.toy_executors"
+output_suffix = ".bin"
+""",
+    "toy_bands": """
+[model]
+name = "toy_bands"
+class = "toy_bands"
+executor_module = "worker.tests.toy_executors"
+output_suffix = ".bin"
+""",
+    "disscube_pipeline": """
+[model]
+name = "disscube_pipeline"
+class = "disscube_pipeline"
+executor_module = "worker.executors"
+""",
+    "toy_hungry": """
+[model]
+name = "toy_hungry"
+class = "toy_hungry"
+executor_module = "worker.tests.toy_executors"
+output_suffix = ".bin"
+""",
     "toy_tiff": """
 [model]
 name = "toy_tiff"
@@ -68,7 +95,7 @@ name = "toy_spec_fields"
 class = "toy_bytes"
 executor_module = "worker.tests.toy_executors"
 description = "spec fields at the model level"
-dissmodel = ">=0.6.0,<0.7.0"
+dissmodel = ">=0.6.0,<0.8.0"
 output_suffix = ".bin"
 land_use_types = ["f", "d", "outros"]
 resolution = 5000.0

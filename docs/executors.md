@@ -63,12 +63,26 @@ python -m my_package.my_executor run --toml model.toml --input data.zip --output
 
 | Package | `class` | Input |
 |---|---|---|
-| `disslucc` 0.5.0 (in the worker image) | `lucc_continuous` | vector (shapefile, GeoPackage, zipped shapefile) or GeoTIFF; continuous land use (CLUE-like allocation) |
+| `disslucc` 0.6.0 (in the worker image) | `lucc_continuous` | vector (shapefile, GeoPackage, zipped shapefile) or GeoTIFF; continuous land use (CLUE-like allocation) |
 | | `lucc_discrete` | the same; discrete land use (CLUE-S-like allocation) |
 | | `lucc_continuous_saturation` | GeoTIFF with named bands; allocation with saturation, by region |
-| [`brmangue-dissmodel`](https://github.com/DisSModel/brmangue-dissmodel) | see its documentation | installed through `package` |
+| `disscube` 0.6.1 (in the worker image) | `disscube_pipeline` (`executor_module = "worker.executors"`) | a DisSCube pipeline TOML; see below |
+| [`brmangue-dissmodel`](https://github.com/DisSModel/brmangue-dissmodel) | see its documentation | installed through `package` (its registry entry is paused) |
 
 For DisSLUCC, use `executor_module = "disslucc.executors"`.
+
+### `disscube_pipeline` (bundled with the platform)
+
+Builds a cell space with DisSCube 0.6.1 on the worker: `fetch` (downloads each remote source and checks its declared SHA-256), `run` and `export`, as on the command line. The job's `input_dataset` is the pipeline TOML; the optional parameter `sources` names a second TOML that only catalogs the sources (run first, in the same workspace) and `variables` limits the export. The output is the GeoTIFF, with the band names DisSCube writes; `run.json` is saved next to it (`disscube_run` artifact) and copied to `metrics['disscube_run']`.
+
+```toml
+[model]
+executor_module = "worker.executors"
+name            = "disscube_pipeline"
+class           = "disscube_pipeline"
+```
+
+Sources of type `file` must have absolute paths under `DISSMODEL_CUBE_FILE_ROOTS` (default `/data/inputs`); others are refused, so a pipeline sent through the API cannot read other files of the server. Remote sources are downloaded by the worker; `DISSCUBE_CACHE_DIR` sets where they are cached between jobs. The GeoTIFF can go straight into a LUCC job: the worker reads the band descriptions (see Variable mapping).
 
 ## Getting an executor onto the platform
 
@@ -110,4 +124,6 @@ A model expects its input columns or bands under fixed names. When a dataset use
 }
 ```
 
-Keys are the names the model uses; values are the names in the dataset. `column_map` is for vector inputs and `band_map` for GeoTIFF bands. Both are stored in the record and passed to the executor; **applying them is up to the executor**. DisSLUCC 0.5.0 applies `column_map` to vector inputs and ignores `band_map`. When the dataset already uses the model's names, leave the maps out.
+Keys are the names the model uses; values are the names in the dataset. `column_map` is for vector inputs and `band_map` for GeoTIFF bands. Both are stored in the record and passed to the executor; **applying them is up to the executor**. DisSLUCC 0.6.0 applies `column_map` to vector inputs.
+
+For a GeoTIFF input the platform applies `band_map` itself. Executors that load with dissmodel name each band by its `name` tag (else `band_<i>`); before the run the worker gives every band a `name`: the existing tag, else the band description, else the `VARIABLE` tag (what DisSCube's export writes), else `band_<i>`, and then renames by `band_map`. When something had to change, the executor reads a copy with the tags set (pixels untouched), `metrics['input_bands']` says where each name came from, and `source.uri` and `source.checksum` stay those of your file. So a GeoTIFF exported by DisSCube can be sent as is. When the dataset already uses the model's names, leave the maps out.

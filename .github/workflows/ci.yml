@@ -56,7 +56,7 @@ jobs:
       - name: Run Mypy
         run: |
           # Focamos apenas na lógica da API e Worker da plataforma
-          PYTHONPATH=$PWD/services mypy --ignore-missing-imports services/api/main.py services/worker/worker.py services/worker/runner.py services/worker/job_runner.py services/worker/compare.py
+          PYTHONPATH=$PWD/services mypy --ignore-missing-imports services/api/main.py services/worker/worker.py services/worker/runner.py services/worker/job_runner.py services/worker/compare.py services/worker/qgis_output.py
 
 
   security:
@@ -165,3 +165,20 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+
+  # The Streamlit images were never built in CI, so nobody saw that they
+  # stopped building when the apps moved in the extension repositories.
+  streamlit-images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the Streamlit images
+        env:
+          MINIO_ROOT_PASSWORD: ci
+          API_KEYS: ci
+          JUPYTER_TOKEN: ci
+        run: |
+          touch .env
+          docker compose -f docker-compose.prod.yml build streamlit-ca streamlit-sysdyn streamlit-abm
