@@ -536,8 +536,6 @@ def test_named_tiff_is_used_as_is(platform_env, tmp_path):
 # ── QGIS copy of GeoTIFF outputs ──────────────────────────────────────────────
 
 def test_geotiff_output_gets_a_qgis_copy(platform_env):
-    import xml.etree.ElementTree as ET
-
     import rasterio
 
     record = run_experiment(_submit("toy_tiff"))
@@ -549,8 +547,8 @@ def test_geotiff_output_gets_a_qgis_copy(platform_env):
         assert ds.profile.get("tiled")
     with rasterio.open(record.output_path) as raw, rasterio.open(folder / "output_qgis.tif") as cog:
         assert (raw.read() == cog.read()).all()
-    root = ET.fromstring((folder / "output_qgis.qml").read_text().split("\n", 1)[1])
-    assert root.find("pipe/rasterrenderer").get("type") == "singlebandpseudocolor"
+    qml = (folder / "output_qgis.qml").read_text()
+    assert '<rasterrenderer type="singlebandpseudocolor" band="1"' in qml
 
 
 def test_qgis_copy_can_be_turned_off(platform_env, monkeypatch):
