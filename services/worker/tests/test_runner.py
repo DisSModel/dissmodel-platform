@@ -656,3 +656,14 @@ def test_qgis_copy_declares_disslucc_nodata(tmp_path):
     with rasterio.open(tmp_path / "copy.tif") as ds:
         assert ds.nodata == -1 and ds.descriptions == ("f",)
     assert 'classificationMin="0.0"' in qml
+
+
+def test_disscube_downloaded_file_sources(monkeypatch, tmp_path):
+    from worker.executors.disscube_pipeline import check_file_sources
+
+    monkeypatch.setenv("DISSCUBE_CACHE_DIR", str(tmp_path))
+    url = 'url = "https://example.org/a.nc"\nsha256 = "00"\n'
+    check_file_sources(f'[[source]]\nid = "x"\ntype = "file"\npath = "netcdfs/a.nc"\n{url}')
+    for bad in ("../../etc/passwd", "/etc/passwd"):
+        with pytest.raises(ValueError, match="cache"):
+            check_file_sources(f'[[source]]\nid = "x"\ntype = "file"\npath = "{bad}"\n{url}')

@@ -24,10 +24,11 @@ pipeline's ``run.json`` is saved next to it and copied into
 ``metrics['disscube_run']``, and the version of DisSCube into the
 environment, so the record says how the cube was built.
 
-Sources of type ``file`` read files of the worker. Their paths must be
-absolute and lie under ``DISSMODEL_CUBE_FILE_ROOTS`` (default
-``/data/inputs``), so a pipeline sent through the API cannot read other
-files of the server.
+Sources of type ``file`` without ``url`` read files of the worker: their
+paths must be absolute and lie under ``DISSMODEL_CUBE_FILE_ROOTS``
+(default ``/data/inputs``). With ``url`` they are downloaded into
+DisSCube's cache and their path must stay inside it. So a pipeline sent
+through the API cannot read other files of the server.
 """
 from __future__ import annotations
 
@@ -48,22 +49,52 @@ def file_roots() -> list[Path]:
     return [Path(p).resolve() for p in raw.split(",") if p.strip()]
 
 
+def _cache_root() -> Path:
+    from disscube.pipeline.runner import _raw_cache_dir
+
+    return Path(_raw_cache_dir()).resolve()
+
+
+def _inside(path: Path, roots: list[Path]) -> bool:
+    real = path.resolve()
+    return any(real == r or r in real.parents for r in roots)
+
+
 def check_file_sources(text: str) -> None:
-    """Refuse ``type = "file"`` sources outside the allowed roots."""
+    """
+    Refuse ``type = "file"`` sources that would read files of the worker
+    outside the allowed places.
+
+    A file source with ``url`` is downloaded into DisSCube's cache (its
+    ``path`` is the name in the cache, checked against the declared
+    SHA-256): the path must stay inside the cache. A file source without
+    ``url`` reads a file of the worker: the path must be absolute and
+    under ``DISSMODEL_CUBE_FILE_ROOTS``.
+    """
     spec = tomllib.loads(text)
     roots = file_roots()
     for source in spec.get("source", []):
         if source.get("type") != "file":
             continue
-        path = Path(str(source.get("path", "")))
+        raw = str(source.get("path", ""))
+        if raw.startswith("zip://"):
+            raw = raw[len("zip://"):].split("!")[0]
+        if "://" in raw:
+            continue   # read remotely by GDAL, not from the worker's disk
+        path = Path(raw)
+        sid = source.get("id")
+        if source.get("url"):
+            cache = _cache_root()
+            if path.is_absolute() or not _inside(cache / path, [cache]):
+                raise ValueError(f"source '{sid}': a downloaded file's path must stay inside the DisSCube cache")
+            continue
         if not path.is_absolute():
             raise ValueError(
-                f"source '{source.get('id')}': file paths must be absolute on the platform "
+                f"source '{sid}': file paths must be absolute on the platform "
                 f"(under {', '.join(map(str, roots))})"
             )
-        real = path.resolve()
-        if not any(real == r or r in real.parents for r in roots):
-            raise ValueError(f"source '{source.get('id')}': {path} is outside {', '.join(map(str, roots))}")
+        if not _inside(path, roots):
+            raise ValueError(f"source '{sid}': {path} is outside {', '.join(map(str, roots))}")
 
 
 def _fetch_text(uri: str) -> tuple[str, str]:
