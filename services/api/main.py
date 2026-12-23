@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import io
 import logging
 import os
+import posixpath
+import re
 import tomllib
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -295,31 +296,72 @@ async def publish(experiment_id: str):
 
 # ── Data upload ───────────────────────────────────────────────────────────────
 
+_UNSAFE_CHARS = re.compile(r"[^A-Za-z0-9._-]")
+
+
+def _safe_segment(value: str) -> str:
+    """One path segment with only letters, digits, '.', '_' and '-'."""
+    segment = _UNSAFE_CHARS.sub("_", value.strip())
+    if segment in ("", ".", ".."):
+        raise HTTPException(status_code=400, detail=f"Invalid name: {value!r}")
+    return segment
+
+
+def _upload_max_bytes() -> int:
+    try:
+        return max(1, int(os.getenv("DISSMODEL_UPLOAD_MAX_MB", "512"))) * 1024 * 1024
+    except ValueError:
+        return 512 * 1024 * 1024
+
+
 @app.post("/data/upload", dependencies=AUTH)
 async def upload_dataset(
     file:  Annotated[UploadFile, File()],
     label: Annotated[str, Form()],
 ):
-    """Upload a dataset to MinIO. For large files, use mc directly."""
-    content  = await file.read()
-    checksum = hashlib.sha256(content).hexdigest()
-    path     = f"inputs/{label}/{file.filename}"
+    """
+    Upload a dataset to MinIO, up to DISSMODEL_UPLOAD_MAX_MB (default 512).
+    For larger files, use mc directly.
+
+    ``label`` may have several segments (``acre/lab1``); each segment and the
+    file name keep only letters, digits, '.', '_' and '-'.
+    """
+    label_path = "/".join(_safe_segment(part) for part in label.split("/") if part.strip())
+    if not label_path:
+        raise HTTPException(status_code=400, detail="label is empty")
+    filename = _safe_segment(posixpath.basename((file.filename or "").replace("\\", "/")))
+    path     = f"inputs/{label_path}/{filename}"
+
+    # Starlette keeps the upload in a temporary file; hash and measure it in
+    # chunks and hand the file to MinIO, instead of reading it all into memory.
+    max_bytes = _upload_max_bytes()
+    digest    = hashlib.sha256()
+    size      = 0
+    while chunk := await file.read(1024 * 1024):
+        size += len(chunk)
+        if size > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File larger than {max_bytes // (1024 * 1024)} MB; copy it with mc instead",
+            )
+        digest.update(chunk)
+    await file.seek(0)
 
     minio_client.put_object(
         bucket_name  = "dissmodel-inputs",
         object_name  = path,
-        data         = io.BytesIO(content),
-        length       = len(content),
+        data         = file.file,
+        length       = size,
         content_type = file.content_type or "application/octet-stream",
     )
 
-    logger.info(f"Uploaded {path} ({len(content)/1e6:.1f} MB)")
+    logger.info(f"Uploaded {path} ({size/1e6:.1f} MB)")
 
     return {
         "uri":      f"s3://dissmodel-inputs/{path}",
-        "label":    label,
-        "checksum": checksum,
-        "size_mb":  round(len(content) / 1e6, 2),
+        "label":    label_path,
+        "checksum": digest.hexdigest(),
+        "size_mb":  round(size / 1e6, 2),
     }
 
 

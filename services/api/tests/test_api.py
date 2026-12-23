@@ -177,3 +177,49 @@ def test_missing_key_is_refused(api):
     client, _, _ = api
     r = client.get("/models", headers={"X-API-Key": ""})
     assert r.status_code == 403
+
+
+# ── /data/upload ──────────────────────────────────────────────────────────────
+
+class _FakeMinio:
+    def __init__(self):
+        self.objects = {}
+
+    def put_object(self, bucket_name, object_name, data, length, content_type):
+        self.objects[(bucket_name, object_name)] = data.read(length)
+
+
+def test_upload_stores_file_and_checksum(api, monkeypatch):
+    import hashlib
+
+    client, _, main = api
+    fake = _FakeMinio()
+    monkeypatch.setattr(main, "minio_client", fake)
+    data = b"abc" * 1000
+    r = client.post("/data/upload", data={"label": "acre/lab1"}, files={"file": ("csAC.zip", data)})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["uri"] == "s3://dissmodel-inputs/inputs/acre/lab1/csAC.zip"
+    assert body["checksum"] == hashlib.sha256(data).hexdigest()
+    assert fake.objects[("dissmodel-inputs", "inputs/acre/lab1/csAC.zip")] == data
+
+
+def test_upload_names_are_sanitized(api, monkeypatch):
+    client, _, main = api
+    fake = _FakeMinio()
+    monkeypatch.setattr(main, "minio_client", fake)
+    r = client.post("/data/upload", data={"label": "a b/../c"}, files={"file": ("../../x y.tif", b"1")})
+    assert r.status_code == 400
+    r = client.post("/data/upload", data={"label": "a b/c"}, files={"file": ("../../x y.tif", b"1")})
+    assert r.status_code == 200, r.text
+    assert r.json()["uri"] == "s3://dissmodel-inputs/inputs/a_b/c/x_y.tif"
+
+
+def test_upload_size_is_limited(api, monkeypatch):
+    client, _, main = api
+    fake = _FakeMinio()
+    monkeypatch.setattr(main, "minio_client", fake)
+    monkeypatch.setenv("DISSMODEL_UPLOAD_MAX_MB", "1")
+    r = client.post("/data/upload", data={"label": "x"}, files={"file": ("big.bin", b"0" * (1024 * 1024 + 1))})
+    assert r.status_code == 413
+    assert fake.objects == {}
