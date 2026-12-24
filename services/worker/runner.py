@@ -114,6 +114,8 @@ def _dissmodel_requirement_warning(spec: dict) -> str | None:
 
 def _infer_source_type(uri: str) -> str:
     """Infer DataSource.type from the URI scheme."""
+    if uri.startswith("cube://"):
+        return "cube"
     if uri.startswith("s3://"):
         return "s3"
     if uri.startswith(("http://", "https://")):

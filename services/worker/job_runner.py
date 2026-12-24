@@ -212,6 +212,25 @@ def restore_input(record, saved: dict | None) -> None:
         record.source.checksum = saved["sha256"]
 
 
+def resolve_cube(record, workdir: str) -> dict | None:
+    """
+    For an input ``cube://<id>[?vars=...]``, point the record at the cube's
+    GeoTIFF while the job runs and note the cube in ``metrics['cube']``.
+    Returns what ``restore_input`` needs: the ``cube://`` URI and the
+    checksum of the cube's GeoTIFF, which stay in the record.
+    """
+    from worker.cubes import is_cube_uri, resolve_cube_input
+
+    uri = record.source.uri or ""
+    if not is_cube_uri(uri):
+        return None
+    path, info = resolve_cube_input(uri, workdir)
+    record.metrics["cube"] = info
+    record.add_log(f"Input: cube {info['id'][:12]} ({', '.join(info['variables'])})")
+    record.source.uri = path
+    return {"uri": uri, "sha256": info["cube_sha256"]}
+
+
 def _phase_writer():
     """
     ``on_phase`` callback that writes the current phase to
@@ -257,12 +276,14 @@ def main(record_path: str) -> None:
         # metrics["environment"] and peak_rss_mb are recorded by execute_lifecycle (dissmodel>=0.7).
         with tempfile.TemporaryDirectory(prefix="dissmodel-aux-") as workdir:
             originals = stage_aux_inputs(record, workdir)
+            saved_cube = resolve_cube(record, workdir)
             saved_input = normalize_raster_input(record, workdir)
             try:
                 record, timings = execute_lifecycle(executor, record, on_phase=_phase_writer())
             finally:
                 restore_parameters(record, originals)
                 restore_input(record, saved_input)
+                restore_input(record, saved_cube)
 
         base_dir      = artifact_dir(record.output_path)
         short_id      = record.experiment_id[:8]

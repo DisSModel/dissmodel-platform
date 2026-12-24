@@ -82,7 +82,7 @@ name            = "disscube_pipeline"
 class           = "disscube_pipeline"
 ```
 
-Sources of type `file` must have absolute paths under `DISSMODEL_CUBE_FILE_ROOTS` (default `/data/inputs`); others are refused, so a pipeline sent through the API cannot read other files of the server. Remote sources are downloaded by the worker; `DISSCUBE_CACHE_DIR` sets where they are cached between jobs. The GeoTIFF can go straight into a LUCC job: the worker reads the band descriptions (see Variable mapping).
+Sources of type `file` must have absolute paths under `DISSMODEL_CUBE_FILE_ROOTS` (default `/data/inputs`); others are refused, so a pipeline sent through the API cannot read other files of the server. Remote sources are downloaded by the worker; `DISSCUBE_CACHE_DIR` sets where they are cached between jobs. The GeoTIFF can go straight into a LUCC job: the worker reads the band descriptions (see Variable mapping). For a cell space that several model runs read, build it once with `POST /cubes` and read it as `cube://<id>` ([Cubes](cubes.md)).
 
 ## Getting an executor onto the platform
 

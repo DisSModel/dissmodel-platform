@@ -27,6 +27,8 @@ COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
 RUN useradd -m -u 1000 appuser && chown -R appuser:appuser /app
+# Cubes built by the cube worker (a named volume takes this owner on first use).
+RUN mkdir -p /data/cubes && chown appuser:appuser /data/cubes
 USER appuser
 
 RUN git config --global --add safe.directory /configs

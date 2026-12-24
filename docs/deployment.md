@@ -56,7 +56,9 @@ Read from `.env` by Compose. `.env.example` lists them all with their defaults; 
 | `DISSMODEL_PACKAGE_CONSTRAINTS` | worker: pin the image's versions when installing `package` (0 = off) | on |
 | `DISSMODEL_QGIS_COPY` | worker: write `output_qgis.tif`/`.qml` next to GeoTIFF outputs (0 = off) | on |
 | `DISSMODEL_CUBE_FILE_ROOTS` | worker: folders that `disscube_pipeline` file sources may read | `/data/inputs` |
-| `DISSCUBE_CACHE_DIR` | worker: cache of the sources DisSCube downloads | `~/.cache/disscube` |
+| `DISSCUBE_CACHE_DIR` | worker: cache of the sources DisSCube downloads | `~/.cache/disscube`; `cube-worker`: `/data/cubes/_cache` |
+| `DISSMODEL_CUBES_PUBLISH` | `cube-worker`: copy each built cube to `s3://dissmodel-outputs/cubes/<id>/` (0 = off) | on |
+| `DISSMODEL_CUBES_ROOT` | `cube-worker` (writes), worker (reads): where cubes are kept | `/data/cubes` (the `cubes-data` volume) |
 
 Set inside the Compose files: `CONFIGS_PATH` (`/configs`). The code also reads `REDIS_PASSWORD`, `WORKER_ID` (default: the container's host name, unique per worker) and `MINIO_SECURE`. Leave `MINIO_SECURE` unset unless MinIO is served over TLS: `dissmodel` 0.7.0 treats any non-empty value, including `false`, as true.
 

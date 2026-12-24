@@ -22,6 +22,7 @@ nav:
   - Model registry: registry.md
   - Executors: executors.md
   - Input and output data: data.md
+  - Cubes: cubes.md
   - Open LUCC on the platform: open-lucc.md
   - API reference: api-reference.md
   - Security: security.md

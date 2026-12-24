@@ -8,6 +8,7 @@ Development stack (`docker-compose.yml`):
 |---|---|---|
 | `api` | `services/api` (FastAPI) | receives jobs, builds the `ExperimentRecord`, queues it; serves records, uploads and download links |
 | `worker` | `services/worker` | takes jobs from the queue and runs them; one job at a time per worker |
+| `cube-worker` | `services/worker` (`python -m worker.cube_worker`) | builds DisSCube cubes from `queue:cubes` into the `cubes-data` volume, which the workers read; see [Cubes](cubes.md) |
 | `redis` | `redis:7-alpine` | the job queues and the records (`experiment:<id>`), with append-only persistence |
 | `minio` | `minio/minio` | S3-compatible storage: buckets `dissmodel-inputs` and `dissmodel-outputs` |
 | `configs-sync` | `alpine/git` | clones `CONFIGS_REPO` and pulls it on a timer into a volume shared read-only with `api` and `worker` |

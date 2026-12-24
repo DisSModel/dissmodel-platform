@@ -9,6 +9,7 @@ A job names its input in `input_dataset`. The executor reads it (in DisSModel, w
 | `/data/inputs/...` | `./data/inputs` on the host, mounted read-only in the worker and in JupyterLab | one server, files you copy there |
 | `s3://dissmodel-inputs/...` | the platform's MinIO | files shared by several workers or uploaded through the API |
 | `https://...` | a public server | published datasets; downloaded at each run |
+| `cube://<id>[?vars=a,b]` | a cube the platform built (`POST /cubes`) | variables derived with DisSCube; see [Cubes](cubes.md) |
 
 The record keeps the URI and the input's SHA-256 (`source.checksum`, filled by the executor). The checksum is what identifies the input: a URI can point to different content later.
 

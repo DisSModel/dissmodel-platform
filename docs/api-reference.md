@@ -123,6 +123,28 @@ Multipart form with `file` and `label`. Stores the file in MinIO at `s3://dissmo
 
 Query: `uri` (`s3://bucket/key`, required), `expires_hours` (default 1, at most `DISSMODEL_DOWNLOAD_MAX_HOURS`, default 24). Returns `{"url", "expires_in_hours"}`, a presigned link to `MINIO_URL`. The link is computed without checking that the object exists. 400 if the URI is not `s3://bucket/key` or `expires_hours` is out of range; 403 for a bucket other than `dissmodel-inputs` and `dissmodel-outputs`.
 
+## Cubes
+
+See [Cubes](cubes.md).
+
+### `POST /cubes`
+
+JSON `{"pipeline_toml", "sources_toml"}` (the second optional). Returns the cube: `{"id", "uri", "name", "status", "created_at", ...}`. The id is the SHA-256 of the two files; if a cube with that id exists it is returned as it is, and nothing is queued. Query `rebuild=true` queues a `failed` cube again. 400 for invalid TOML or a refused source (a `file` source with `url` and no `sha256`, a server file outside `DISSMODEL_CUBE_FILE_ROOTS`).
+
+### `GET /cubes`
+
+`{"cubes": [...]}`, newest first, without the pipeline files.
+
+### `GET /cubes/{id}`
+
+The cube with `status` (`pending`, `building`, `ready`, `failed`, `deleting`), `error`, `variables`, `grid`, `cube_sha256`, `disscube`, and the two files. 404 if unknown.
+
+### `DELETE /cubes/{id}`
+
+Queues the removal of the cube's files and record. 409 while `pending` or `building`.
+
+Jobs read a cube with `input_dataset = "cube://<id>"` (or `?vars=a,b`): `POST /submit_job` and `/submit_job_inline` answer 409 while the cube is not `ready` and 400 for a malformed URI or an unknown variable.
+
 ## Service
 
 ### `GET /health`

@@ -56,7 +56,7 @@ jobs:
       - name: Run Mypy
         run: |
           # Focamos apenas na lógica da API e Worker da plataforma
-          PYTHONPATH=$PWD/services mypy --ignore-missing-imports services/api/main.py services/worker/worker.py services/worker/runner.py services/worker/job_runner.py services/worker/compare.py services/worker/qgis_output.py
+          PYTHONPATH=$PWD/services mypy --ignore-missing-imports services/api/main.py services/worker/worker.py services/worker/runner.py services/worker/job_runner.py services/worker/compare.py services/worker/qgis_output.py services/worker/cubes.py services/worker/cube_worker.py
 
 
   security:

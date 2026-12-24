@@ -1,0 +1,58 @@
+# Cubes
+
+A cube is what a [DisSCube](https://github.com/DisSModel/disscube) pipeline file builds: variables derived on a grid from declared sources (land use, roads, protected areas...). The platform builds each cube once, keeps it, and any model job reads it by reference:
+
+```toml
+input_dataset = "cube://<id>"                       # every variable
+input_dataset = "cube://<id>?vars=forest,roads"     # some bands, in this order
+```
+
+Before, the platform only received the finished GeoTIFF: the cube was built on someone's computer and its provenance stopped at the file. Now the record of a model run names the cube, and the cube names its pipeline files, the DisSCube version and DisSCube's `run.json`.
+
+## Building a cube
+
+```json
+POST /cubes
+{"pipeline_toml": "<text of the pipeline file>",
+ "sources_toml":  "<text of a file that only catalogs sources (optional)>"}
+```
+
+The answer has the cube's `id` (SHA-256 of the two files), its `status` and its `uri`. The same files always give the same id: a second `POST` with them returns the cube already built (or being built) and nothing runs again. `GET /cubes/{id}` shows the state; when it is `ready`, it also lists the `variables` (band names), the grid and `cube_sha256`, the checksum of the cube's GeoTIFF.
+
+The **cube worker** (`python -m worker.cube_worker`, the `cube-worker` service) builds it: `disscube fetch` and `run` on the sources file, then `fetch`, `run` and `export` on the pipeline file, as on the command line. It has its own queue (`queue:cubes`), so a long download never holds up model jobs. The cube goes to `DISSMODEL_CUBES_ROOT/<id>/` (the `cubes-data` volume):
+
+| File | Content |
+|---|---|
+| `cube.tif` | every derived variable, one named band each |
+| `workspace/` | DisSCube's catalog and store, and `run.json` |
+| `manifest.json` | id, checksums, variables, grid, DisSCube version, `run.json` |
+
+`cube.tif` and `manifest.json` are also copied to `s3://dissmodel-outputs/cubes/<id>/` (the cube's `s3_uri`), so `GET /download` gives a link to them (`DISSMODEL_CUBES_PUBLISH=0` turns the copy off).
+
+It is built in a temporary folder and moved into place at the end, so a model job never reads half a cube. A failed build keeps `status = "failed"` and the `error`; `POST /cubes?rebuild=true` with the same files tries again.
+
+## Reading a cube in a model job
+
+`input_dataset = "cube://<id>"` in `/submit_job` or `/submit_job_inline`. The API refuses the job (409) until the cube is `ready`, and (400) if `vars` names a variable the cube does not have. The model worker reads `cube.tif` from the volume (mounted read-only), or copies the requested bands in order. Band names reach the executor as for any GeoTIFF, so `band_map` renames them for the model (see Variable mapping in [Executors](executors.md)).
+
+The record keeps `source.uri = "cube://<id>?vars=..."`, `source.type = "cube"`, `source.checksum` = the cube's `cube_sha256`, and `metrics["cube"]` with the id, variables, DisSCube version and name. `POST /experiments/{id}/reproduce` reads the same cube again.
+
+## Which sources a pipeline may use
+
+A pipeline sent to the API runs on the server, so:
+
+- `type = "file"` with `url`: downloaded into DisSCube's cache; it must declare `sha256` (DisSCube checks the download against it), and its `path` must stay inside the cache.
+- `type = "file"` without `url`: a file of the server, with an absolute path under `DISSMODEL_CUBE_FILE_ROOTS` (default `/data/inputs`).
+- Other source types (BDC, MapBiomas, PRODES, OSM, DEM...) go to the services DisSCube itself knows.
+
+## Removing a cube
+
+`DELETE /cubes/{id}` queues the removal of the files and of the record (409 while it is building). Records of model runs that read it keep its id and checksum; a reproduction then fails until the same files are sent again with `POST /cubes`, which builds it under the same id.
+
+## The `disscube_pipeline` executor
+
+The executor of the same name (see [Executors](executors.md)) still runs a pipeline as a one-off job and returns the GeoTIFF as its output. Use it to try a pipeline; use `POST /cubes` for a cube that model runs will read.
+
+## Open LUCC
+
+The 10.56 km cell space of [open-lucc-workflow](open-lucc.md) is a cube: `pipeline/grid/sources.toml` as `sources_toml` and the file `scripts/render_pipeline.py --name br_10km` writes as `pipeline_toml`. Two steps of the workflow are not DisSCube steps yet and still run on the computer: `complete_input.py` (takes incomplete coastal and border cells out of the mask) and `make_demand.py` (the demand table).
