@@ -137,7 +137,7 @@ See [Cubes](cubes.md).
 
 ### `POST /cubes` (admin)
 
-JSON `{"pipeline_toml", "sources_toml"}` (the second optional). Returns the cube: `{"id", "uri", "name", "status", "created_at", ...}`. The id is the SHA-256 of the two files; if a cube with that id exists it is returned as it is, and nothing is queued. Query `rebuild=true` queues a `failed` cube again. 400 for invalid TOML or a refused source (a `file` source with `url` and no `sha256`, a server file outside `DISSMODEL_CUBE_FILE_ROOTS`).
+JSON `{"pipeline_toml", "sources_toml"}` (the second optional). Returns the cube: `{"id", "uri", "name", "status", "created_at", ...}`. The id is the SHA-256 of the two files; if a cube with that id exists it is returned as it is, and nothing is queued. Query `rebuild=true` queues again a `failed` cube, or one left `building` by a cube worker that is gone (`"stale": true`). 400 for invalid TOML or a refused source (a `file` source with `url` and no `sha256`, a server file outside `DISSMODEL_CUBE_FILE_ROOTS`).
 
 ### `GET /cubes`
 
@@ -149,7 +149,7 @@ The official cubes of the registry (`cubes/` of the configs): `name`, `id`, `uri
 
 ### `POST /cubes/official/{name}` (admin)
 
-Queues the build of the recipe (or returns its cube). `rebuild=true` for a failed one. A build whose content differs from the declared `values_sha256` ends `failed`.
+Queues the build of the recipe (or returns its cube). `rebuild=true` for a failed one, or one left `building` by a cube worker that is gone. A build whose content differs from the declared `values_sha256` ends `failed`.
 
 ### `GET /cubes/{id}`
 
@@ -157,7 +157,7 @@ The cube with `status` (`pending`, `building`, `ready`, `failed`, `deleting`), `
 
 ### `DELETE /cubes/{id}` (admin)
 
-Queues the removal of the cube's files and record. 409 while `pending` or `building`.
+Queues the removal of the cube's files and record (the downloaded sources stay). 409 while `pending` or `building`, unless the worker building it is gone.
 
 ### STAC: `GET /stac`, `/stac/collections/cubes`, `/stac/collections/cubes/items`, `/stac/collections/cubes/items/{id}`
 

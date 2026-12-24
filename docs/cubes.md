@@ -21,6 +21,8 @@ POST /cubes
 
 The answer has the cube's `id` (SHA-256 of the two files), its `status` and its `uri`. The same files always give the same id: a second `POST` with them returns the cube already built (or being built) and nothing runs again. `GET /cubes/{id}` shows the state; when it is `ready`, it also lists the `variables` (band names), the grid, `cube_sha256`, the checksum of the cube's GeoTIFF, and `values_sha256`, the checksum of its content (band names, grid and pixel values). Two builds of the same cube give different files, because DisSCube writes the export time in the GeoTIFF, but the same `values_sha256`.
 
+**`values_sha256` is exact, and so depends on the libraries.** It hashes the float values bit for bit. Other versions of numpy, scipy, GDAL, PROJ or GEOS (the last three come inside the wheels of rasterio, pyogrio, pyproj and shapely) change the last bits of distances and areas, about 1e-8 of the value, and give another `values_sha256` for the same science. The worker image is therefore fixed: Python by digest, every package by version (`services/worker/requirements.lock`). The `values_sha256` of an official cube must come from that image, and changing `requirements.lock` means building the official cubes again and updating their `values_sha256` in the registry. Each manifest keeps the versions it was built with (`environment`). `python -m worker.cube_compare cube.tif [other.tif]` lists a cube band by band (SHA-256, NaN cells, minimum, mean, maximum) or compares two builds: other NaN cells, or differences far above 1e-8, are a real change of content.
+
 The **cube worker** (`python -m worker.cube_worker`, the `cube-worker` service) builds it: `disscube fetch` and `run` on the sources file, then `fetch`, `run` and `export` on the pipeline file, as on the command line. It has its own queue (`queue:cubes`), so a long download never holds up model jobs. The cube goes to `DISSMODEL_CUBES_ROOT/<id>/` (the `cubes-data` volume):
 
 | File | Content |
@@ -33,6 +35,8 @@ The **cube worker** (`python -m worker.cube_worker`, the `cube-worker` service) 
 `cube.tif` and `manifest.json` are also copied to `s3://dissmodel-outputs/cubes/<id>/` (the cube's `s3_uri`), so `GET /download` gives a link to them (`DISSMODEL_CUBES_PUBLISH=0` turns the copy off).
 
 It is built in a temporary folder and moved into place at the end, so a model job never reads half a cube. A failed build keeps `status = "failed"` and the `error`; `POST /cubes?rebuild=true` with the same files tries again.
+
+**A build that nobody finishes.** A cube worker keeps a heartbeat in Redis (`cube-worker:alive:<id>`, 60 s, refreshed every 15 s, also during a long build). Its id is the container's host name, so `docker compose up --build` gives the new container another id. At start and every minute, a cube worker takes back what workers without a heartbeat left: the items of their processing lists go back to the queue, and a cube they left `building` goes back to `pending`, with the half-built folder removed and a note in `error`. `GET /cubes/{id}` shows `"stale": true` for such a cube until then. The sources already downloaded stay in DisSCube's cache, so the new build downloads only what was missing.
 
 ## Reading a cube in a model job
 
@@ -71,7 +75,7 @@ Each Item has:
 
 ## Removing a cube
 
-`DELETE /cubes/{id}` queues the removal of the files and of the record (409 while it is building). Records of model runs that read it keep its id and checksum; a reproduction then fails until the same files are sent again with `POST /cubes`, which builds it under the same id.
+`DELETE /cubes/{id}` queues the removal of the files and of the record (409 while it is pending or building, unless the worker building it is gone). The downloaded sources in DisSCube's cache (`_cache/` in the volume) stay. Records of model runs that read it keep its id and checksum; a reproduction then fails until the same files are sent again with `POST /cubes`, which builds it under the same id.
 
 ## The `disscube_pipeline` executor
 

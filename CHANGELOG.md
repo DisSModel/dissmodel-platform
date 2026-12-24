@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Downloads of cube sources
+
+- **Worker image fixed (official cubes refused on a server).** `br_10km` was built on the server and refused: `values_sha256` 4f110183…, expected e7025a9a…. The cube was right; the image was not the environment the registry's value came from. On `python:3.11-slim`, pip took older wheels (numpy 2.4.6, rasterio 1.4.4 with GDAL 3.10.3, pyproj 3.7.2 with PROJ 9.5.1, scipy 1.17.1), which change distances and areas by about 1e-8 of the value. The worker image is now `python:3.13-slim` by digest with every package fixed by `services/worker/requirements.lock` (the versions that give e7025a9a… and the article's SHA-256 for Open LUCC); CI tests the worker on 3.13 with the same file. Each cube manifest records its `environment` (Python, numpy, scipy, rasterio, GDAL, PROJ, GEOS, …), the refusal message says what to check, and `python -m worker.cube_compare` lists or compares cubes band by band.
+- **A cube left `building`.** `up --build` recreated the cube worker during a build; the new container has another id (its host name), so nobody finished the cube, `rebuild=true` returned it unchanged and `DELETE` answered 409. Each cube worker now keeps a heartbeat key (`cube-worker:alive:<id>`, 60 s). At start and every minute it takes back what workers without a heartbeat left: their processing lists, and their `building` cubes (back to `pending`, half-built folder removed). `rebuild=true` and `DELETE /cubes/<id>` accept such a cube, `GET /cubes/<id>` shows `stale`, and a second queue item of a cube already built or being built is skipped. The downloaded sources stay.
+- **`Read timed out. (read timeout=30)`** building `br_10km` (settlements, from Zenodo). The 30 s is pooch's default: DisSCube 0.6.1 calls `pooch.retrieve` with no timeout and no `retry_if_failed`. New `worker/downloads.py`, used by the cube worker and the `disscube_pipeline` executor, with no change to DisSCube: pooch waits `DISSMODEL_FETCH_TIMEOUT` seconds (300) while a cube is built, and `disscube fetch` runs again after a network error (timeout, reset, 429, 5xx), up to `DISSMODEL_FETCH_RETRIES` new tries (4), waiting `DISSMODEL_FETCH_RETRY_WAIT` seconds (30) and twice as long each time. A file with another SHA-256 is not tried again.
+
 ### Running on a server (fixes found deploying on 24 Dec 2026)
 
 - **MinIO image.** `minio/minio` left Docker Hub and `quay.io/minio` asks for

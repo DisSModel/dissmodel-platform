@@ -49,9 +49,14 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from worker.downloads import download_timeout, fetch_with_retries
+
 CUBE_SCHEME = "cube://"
 CUBE_QUEUE = "queue:cubes"
 CUBE_KEY_PREFIX = "cube:"
+CUBE_PROCESSING_PREFIX = "queue:processing:cubes:"
+CUBE_WORKER_ALIVE_PREFIX = "cube-worker:alive:"
+HEARTBEAT_TTL = 60  # seconds a cube worker's heartbeat key lives; refreshed every TTL/4
 CUBE_TIF = "cube.tif"
 EXPORT_TIF = "export.tif"
 MANIFEST = "manifest.json"
@@ -78,6 +83,39 @@ def cube_dir(cid: str) -> Path:
     if len(cid) != 64 or any(c not in "0123456789abcdef" for c in cid):
         raise ValueError(f"invalid cube id: {cid!r}")
     return cubes_root() / cid
+
+
+def worker_alive(redis_client, worker_id: str | None) -> bool:
+    """True while the cube worker ``worker_id`` refreshes its heartbeat key."""
+    return bool(worker_id) and bool(redis_client.exists(f"{CUBE_WORKER_ALIVE_PREFIX}{worker_id}"))
+
+
+def is_stale(redis_client, state: dict) -> bool:
+    """
+    A cube left ``building`` by a cube worker that is no longer running:
+    its container was recreated (``up --build``), killed or ran out of
+    memory, so nobody will finish it. The cube worker puts such a cube
+    back in the queue by itself; the API also lets an admin rebuild or
+    delete it.
+    """
+    return state.get("status") == "building" and not worker_alive(redis_client, state.get("worker"))
+
+
+def forget_dead_item(redis_client, state: dict, op: str = "build") -> None:
+    """Remove ``op:<id>`` from the processing list of the dead worker of a stale cube."""
+    if state.get("worker"):
+        redis_client.lrem(f"{CUBE_PROCESSING_PREFIX}{state['worker']}", 0, f"{op}:{state['id']}")
+
+
+def remove_partial_builds(cid: str) -> int:
+    """Delete the temporary folders of builds of ``cid`` that never finished; return how many."""
+    removed = 0
+    root = cubes_root()
+    if root.is_dir():
+        for folder in root.glob(f".{cid[:12]}-*"):
+            shutil.rmtree(folder, ignore_errors=True)
+            removed += 1
+    return removed
 
 
 def is_cube_uri(uri: str | None) -> bool:
@@ -285,6 +323,9 @@ def run_pipeline(pipeline_text: str, sources_text: str | None, workdir: Path) ->
     ``disscube fetch``/``run`` on the sources file (if any), then
     ``fetch``/``run``/``export`` on the pipeline file, in ``workdir``.
     Returns the exported GeoTIFF and run.json.
+
+    Downloads wait longer than pooch's 30 s and are tried again after a
+    network error (see ``worker.downloads``).
     """
     check_pipeline(pipeline_text)
     if sources_text:
@@ -293,16 +334,47 @@ def run_pipeline(pipeline_text: str, sources_text: str | None, workdir: Path) ->
     workspace = workdir / "workspace"
     pipeline = workdir / "pipeline.toml"
     pipeline.write_text(pipeline_text, encoding="utf-8")
-    if sources_text:
-        sources = workdir / "sources.toml"
-        sources.write_text(sources_text, encoding="utf-8")
-        _cli("fetch", str(sources))
-        _cli("run", str(sources), "--workspace", str(workspace))
-    _cli("fetch", str(pipeline))
-    _cli("run", str(pipeline), "--workspace", str(workspace))
+    with download_timeout():
+        if sources_text:
+            sources = workdir / "sources.toml"
+            sources.write_text(sources_text, encoding="utf-8")
+            fetch_with_retries(lambda: _cli("fetch", str(sources)), "the sources file")
+            _cli("run", str(sources), "--workspace", str(workspace))
+        fetch_with_retries(lambda: _cli("fetch", str(pipeline)), "the pipeline file")
+        _cli("run", str(pipeline), "--workspace", str(workspace))
     output = workdir / CUBE_TIF
     _cli("export", str(pipeline), "--workspace", str(workspace), "--output", str(output))
     return output, workspace / "run.json"
+
+
+def build_environment() -> dict:
+    """
+    Versions that decide the last bits of a cube's values: Python and the
+    numerical and geographic libraries, with the GDAL, PROJ and GEOS inside
+    their wheels. Saved in the manifest, so two builds with different
+    ``values_sha256`` can be told apart by their environment.
+    """
+    import platform
+    from importlib.metadata import PackageNotFoundError, version
+
+    env: dict = {"python": platform.python_version()}
+    for name in ("numpy", "scipy", "pandas", "xarray", "rioxarray", "zarr", "rasterio",
+                 "pyogrio", "pyproj", "shapely", "geopandas"):
+        try:
+            env[name] = version(name)
+        except PackageNotFoundError:
+            env[name] = None
+    try:
+        import pyproj
+        import rasterio
+        import shapely
+
+        env["gdal"] = rasterio.__gdal_version__
+        env["proj"] = pyproj.proj_version_str
+        env["geos"] = shapely.geos_version_string
+    except ImportError:
+        pass
+    return env
 
 
 def build_cube(cid: str, pipeline_text: str, sources_text: str | None) -> dict:
@@ -338,6 +410,7 @@ def build_cube(cid: str, pipeline_text: str, sources_text: str | None) -> dict:
             "bbox_wgs84": info["bbox_wgs84"],
             "tags": info["tags"],
             "disscube": version("disscube"),
+            "environment": build_environment(),
             "built_at": datetime.now(UTC).isoformat(),
             "run": json.loads(run_json.read_text(encoding="utf-8")) if run_json.exists() else None,
         }
@@ -393,7 +466,12 @@ def export_input(cid: str, workdir: str) -> tuple[str, dict]:
 
 
 def delete_cube(cid: str) -> bool:
+    """
+    Delete a cube's folder, and what interrupted builds left beside it.
+    The downloaded sources (DisSCube's cache, ``_cache/``) stay.
+    """
     target = cube_dir(cid)
+    remove_partial_builds(cid)
     if not target.exists():
         return False
     shutil.rmtree(target)
