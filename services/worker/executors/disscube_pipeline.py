@@ -41,6 +41,8 @@ from pathlib import Path
 
 from dissmodel.executor import ModelExecutor
 
+from worker.downloads import download_timeout, fetch_with_retries
+
 DEFAULT_FILE_ROOTS = "/data/inputs"
 
 
@@ -140,11 +142,12 @@ class DisscubePipelineExecutor(ModelExecutor):
         workdir, files = data
         workspace = workdir / "workspace"
         output = workdir / "cube.tif"
-        if "sources" in files:
-            _cli("fetch", str(files["sources"]))
-            _cli("run", str(files["sources"]), "--workspace", str(workspace))
-        _cli("fetch", str(files["pipeline"]))
-        _cli("run", str(files["pipeline"]), "--workspace", str(workspace))
+        with download_timeout():
+            if "sources" in files:
+                fetch_with_retries(lambda: _cli("fetch", str(files["sources"])), "the sources file")
+                _cli("run", str(files["sources"]), "--workspace", str(workspace))
+            fetch_with_retries(lambda: _cli("fetch", str(files["pipeline"])), "the pipeline file")
+            _cli("run", str(files["pipeline"]), "--workspace", str(workspace))
         args = ["export", str(files["pipeline"]), "--workspace", str(workspace), "--output", str(output)]
         variables = record.parameters.get("variables")
         if variables:

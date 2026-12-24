@@ -60,6 +60,7 @@ Read from `.env` by Compose. `.env.example` lists them all with their defaults; 
 | `DISSMODEL_QGIS_COPY` | worker: write `output_qgis.tif`/`.qml` next to GeoTIFF outputs (0 = off) | on |
 | `DISSMODEL_CUBE_FILE_ROOTS` | worker: folders that `disscube_pipeline` file sources may read | `/data/inputs` |
 | `DISSCUBE_CACHE_DIR` | worker: cache of the sources DisSCube downloads | `~/.cache/disscube`; `cube-worker`: `/data/cubes/_cache/disscube`, with `XDG_CACHE_HOME=/data/cubes/_cache` (see below) |
+| `DISSMODEL_FETCH_TIMEOUT`, `DISSMODEL_FETCH_RETRIES`, `DISSMODEL_FETCH_RETRY_WAIT` | `cube-worker`, worker (`disscube_pipeline`): seconds a source download waits for the server to answer or send the next block; new tries after a network error (timeout, reset, 429, 5xx); seconds before the first new try, twice as long each time | 300 s, 4, 30 s |
 | `DISSMODEL_CUBES_PUBLISH` | `cube-worker`: copy each built cube to `s3://dissmodel-outputs/cubes/<id>/` (0 = off) | on |
 | `DISSMODEL_CUBES_ROOT` | `cube-worker` (writes), worker (reads): where cubes are kept | `/data/cubes` (the `cubes-data` volume) |
 
@@ -124,6 +125,8 @@ docker compose up -d
 **502 after the API (or JupyterLab, or MinIO) restarts.** An nginx that resolved `api` once at start kept the old address. `services/nginx/nginx.conf` now resolves every upstream per request through Docker's DNS (`resolver 127.0.0.11`, cached 10 s), so a container that comes back with a new address is found again without restarting nginx. With an older `nginx.conf`, `docker compose restart nginx`.
 
 **`POST /admin/sync` answers `Read-only file system`.** The API mounts the registry read-only. Since this version it does not pull itself: it asks the `configs-sync` container, through the small `configs-sync-state` volume, and reports what it pulled. See [Model registry](registry.md#synchronisation).
+
+**A cube fails with `Read timed out. (read timeout=30)`.** DisSCube 0.6.1 downloads its sources with pooch and passes no timeout, so pooch waited 30 s for Zenodo and gave up at once. The platform now gives pooch `DISSMODEL_FETCH_TIMEOUT` seconds (300) and runs `disscube fetch` again after a network error, up to `DISSMODEL_FETCH_RETRIES` new tries (4) with waits of 30, 60, 120 and 240 s; the `cube-worker` log shows each try. A source already downloaded is kept (pooch keeps a file only once its SHA-256 matches), so a new try downloads only what is missing. A file with another SHA-256 fails at once. A failed official cube is not built again by itself: `POST /cubes/official/<name>?rebuild=true` with an admin key.
 
 **`GET /models` returns an empty list.** `CONFIGS_REPO` is empty, or the clone failed: `docker compose logs configs-sync`.
 

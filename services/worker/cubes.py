@@ -49,6 +49,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from worker.downloads import download_timeout, fetch_with_retries
+
 CUBE_SCHEME = "cube://"
 CUBE_QUEUE = "queue:cubes"
 CUBE_KEY_PREFIX = "cube:"
@@ -285,6 +287,9 @@ def run_pipeline(pipeline_text: str, sources_text: str | None, workdir: Path) ->
     ``disscube fetch``/``run`` on the sources file (if any), then
     ``fetch``/``run``/``export`` on the pipeline file, in ``workdir``.
     Returns the exported GeoTIFF and run.json.
+
+    Downloads wait longer than pooch's 30 s and are tried again after a
+    network error (see ``worker.downloads``).
     """
     check_pipeline(pipeline_text)
     if sources_text:
@@ -293,13 +298,14 @@ def run_pipeline(pipeline_text: str, sources_text: str | None, workdir: Path) ->
     workspace = workdir / "workspace"
     pipeline = workdir / "pipeline.toml"
     pipeline.write_text(pipeline_text, encoding="utf-8")
-    if sources_text:
-        sources = workdir / "sources.toml"
-        sources.write_text(sources_text, encoding="utf-8")
-        _cli("fetch", str(sources))
-        _cli("run", str(sources), "--workspace", str(workspace))
-    _cli("fetch", str(pipeline))
-    _cli("run", str(pipeline), "--workspace", str(workspace))
+    with download_timeout():
+        if sources_text:
+            sources = workdir / "sources.toml"
+            sources.write_text(sources_text, encoding="utf-8")
+            fetch_with_retries(lambda: _cli("fetch", str(sources)), "the sources file")
+            _cli("run", str(sources), "--workspace", str(workspace))
+        fetch_with_retries(lambda: _cli("fetch", str(pipeline)), "the pipeline file")
+        _cli("run", str(pipeline), "--workspace", str(workspace))
     output = workdir / CUBE_TIF
     _cli("export", str(pipeline), "--workspace", str(workspace), "--output", str(output))
     return output, workspace / "run.json"
