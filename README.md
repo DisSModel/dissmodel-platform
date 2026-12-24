@@ -19,6 +19,16 @@ Any class that implements DisSModel's `ModelExecutor` and is installed in the wo
 
 Other executors are installed from the `package` field of a model spec (see [Model registry](docs/registry.md)).
 
+## Cubes
+
+The platform can also build a [DisSCube](https://github.com/DisSModel/disscube) cube itself and keep it, so a model no longer needs a finished GeoTIFF made elsewhere:
+
+- `POST /cubes` with a pipeline file builds the cube in the `cube-worker` service, on its own queue. The same files always give the same cube id, and the cube is built only once.
+- A model job reads it by reference, `input_dataset = "cube://<id>"`, and its record names the cube and the cube's checksums.
+- `GET /stac` is a read-only STAC 1.1 catalog of the ready cubes (collection `cubes`), with named bands, the GeoTIFF as a COG and each source with its SHA-256.
+
+[Cubes](docs/cubes.md) explains each step. [Open LUCC](docs/open-lucc.md) and its [10.56 km report](docs/reports/open-lucc-10km-cubes-2026-12.md) run the Open LUCC model from cube to map with the article's checksums (`examples/open_lucc_with_cube.py`).
+
 ## Quick start
 
 Requires Docker with Compose v2 and about 4 GB of free memory for the build.
@@ -55,6 +65,8 @@ The script submits the job, waits for it, asks for a reproduction and prints whe
 - [ExperimentRecord](docs/experiment-record.md): what is recorded; reproducing and citing a run
 - [Model registry](docs/registry.md): model specs in TOML and how parameters are merged
 - [Executors](docs/executors.md): writing and testing a `ModelExecutor`
+- [Cubes](docs/cubes.md): building DisSCube cubes on the platform, `cube://` inputs and the STAC catalog
+- [Open LUCC](docs/open-lucc.md): the Open LUCC model on the platform
 - [Input and output data](docs/data.md)
 - [API reference](docs/api-reference.md)
 - [Security](docs/security.md)
