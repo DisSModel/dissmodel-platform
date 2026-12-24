@@ -120,6 +120,8 @@ docker compose up -d
 
 **MinIO image.** `minio/minio` left Docker Hub at the end of 2026 and `quay.io/minio/minio` asks for a login. The Compose files use Chainguard's build of MinIO, fixed by digest (`cgr.dev/chainguard/minio@sha256:c9932482…`, MinIO `RELEASE.2026-12-21T00-09-29Z`). It runs as uid 65532 and has no shell, curl or `mc`, so the `minio` service has no healthcheck; the API's `/health` checks MinIO. A newer MinIO reads the data of the 2024 release.
 
+**`Permission denied: '/data/steps/…'` (pipeline step).** The `steps-cache` volume belongs to root: it was made by an image without `/data/steps`. Give it to the worker's user once and restart: `docker run --rm -v dissmodel-prod-steps-cache:/s alpine chown -R 1000:1000 /s`, then `docker compose -f docker-compose.prod.yml restart pipeline-worker`. Volumes made by the current image are born with the right owner.
+
 **`Unable to write to the backend` (MinIO).** The volume belongs to root (made by the old image, or by Docker). The one-shot `minio-init` service gives `minio-data` to uid 65532 before `minio` starts, and only when it is not already its owner; `docker compose up -d` runs it. By hand: `docker run --rm --entrypoint chown -v dissmodel-prod-minio-data:/data nginx:alpine -R 65532:65532 /data`.
 
 **502 after the API (or JupyterLab, or MinIO) restarts.** An nginx that resolved `api` once at start kept the old address. `services/nginx/nginx.conf` now resolves every upstream per request through Docker's DNS (`resolver 127.0.0.11`, cached 10 s), so a container that comes back with a new address is found again without restarting nginx. With an older `nginx.conf`, `docker compose restart nginx`.
