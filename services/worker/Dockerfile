@@ -29,8 +29,10 @@ COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
 RUN useradd -m -u 1000 appuser && chown -R appuser:appuser /app
-# Cubes built by the cube worker (a named volume takes this owner on first use).
-RUN mkdir -p /data/cubes && chown appuser:appuser /data/cubes
+# Cubes built by the cube worker and outputs of registered pipeline steps.
+# A named volume takes the owner of its mount point on first use, so both
+# folders must exist here, owned by appuser, or the volume is born root's.
+RUN mkdir -p /data/cubes /data/steps && chown appuser:appuser /data/cubes /data/steps
 USER appuser
 
 RUN git config --global --add safe.directory /configs
