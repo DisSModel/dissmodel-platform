@@ -29,6 +29,7 @@ nav:
   - Deployment: deployment.md
   - Reports:
     - Installation on Windows (2026): reports/installation-windows-2026.md
+    - Open LUCC from cube to map (2026): reports/open-lucc-10km-cubes-2026-12.md
 
 markdown_extensions:
   - admonition

@@ -23,6 +23,18 @@ These two steps are the workflow's own scripts and do not run on the platform ye
 
 Or build the raster with the workflow itself (`make grid-10k`).
 
+## All steps in one command
+
+[`examples/open_lucc_with_cube.py`](https://github.com/DisSModel/dissmodel-platform/blob/main/examples/open_lucc_with_cube.py) runs steps 1 and 2 in order: it renders the pipeline, asks the platform for the cube, downloads it, runs `complete_input.py` and `make_demand.py` with the workflow's interpreter, submits the model, waits and compares with the reported run. Every file, checksum and time goes to `run_summary.json`.
+
+```bash
+cd open-lucc-workflow && make env && cd -        # the workflow's .venv, for its scripts
+DISSMODEL_API=<url> DISSMODEL_API_KEY=<key> \
+    python examples/open_lucc_with_cube.py <open-lucc-workflow folder> <work folder>
+```
+
+The run of 24/12/2026 is in [Open LUCC from cube to map](reports/open-lucc-10km-cubes-2026-12.md): 44 minutes, input and output with the reported SHA-256.
+
 ## 2. The model
 
 ```bash
