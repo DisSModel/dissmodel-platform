@@ -76,6 +76,8 @@ services:
       - MINIO_URL=${MINIO_URL:-http://localhost/dissmodel/minio}
       - DISSMODEL_LOG_LEVEL=${DISSMODEL_LOG_LEVEL:-INFO}
       - API_KEYS=${API_KEYS:?set API_KEYS in .env (one key per person)}
+      # Keys that may also build and delete cubes and sync the registry.
+      - API_ADMIN_KEYS=${API_ADMIN_KEYS:-}
       - CONFIGS_PATH=/configs
     env_file:
       - .env
@@ -137,12 +139,19 @@ services:
     volumes:
       - ./data/inputs:/data/inputs:ro
       - cubes-data:/data/cubes
+      - configs-data:/configs:ro          # official cubes: cubes/ of the registry
     environment:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
       - DISSMODEL_LOG_LEVEL=${DISSMODEL_LOG_LEVEL:-INFO}
       - DISSMODEL_CUBES_ROOT=/data/cubes
-      - DISSCUBE_CACHE_DIR=/data/cubes/_cache
+      # DisSCube 0.6.1 reads network_cost targets from $XDG_CACHE_HOME/disscube
+      # whatever DISSCUBE_CACHE_DIR says: keep the two the same folder.
+      - XDG_CACHE_HOME=/data/cubes/_cache
+      - DISSCUBE_CACHE_DIR=/data/cubes/_cache/disscube
+      - CONFIGS_PATH=/configs
+      - DISSMODEL_OFFICIAL_AUTOBUILD=${DISSMODEL_OFFICIAL_AUTOBUILD:-1}
+      - DISSMODEL_OFFICIAL_SYNC_INTERVAL=${DISSMODEL_OFFICIAL_SYNC_INTERVAL:-300}
       - MINIO_ENDPOINT=minio:9000
       - MINIO_ACCESS_KEY=${MINIO_ROOT_USER:-inpe_admin}
       - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env (openssl rand -hex 32)}
@@ -153,6 +162,38 @@ services:
     depends_on:
       - redis
       - minio
+
+  # ── Pipeline worker: registered steps between a cube and a model ─────────
+  # POST /pipelines; runs only steps of the registry (steps/ of the configs),
+  # then queues the model as an ordinary job.
+  pipeline-worker:
+    build:
+      context: ./services/worker
+      dockerfile: Dockerfile
+    command: ["python", "-m", "worker.pipeline_worker"]
+    restart: unless-stopped
+    volumes:
+      - cubes-data:/data/cubes:ro
+      - configs-data:/configs:ro
+      - steps-cache:/data/steps
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - DISSMODEL_LOG_LEVEL=${DISSMODEL_LOG_LEVEL:-INFO}
+      - DISSMODEL_CUBES_ROOT=/data/cubes
+      - DISSMODEL_STEPS_CACHE=/data/steps
+      - CONFIGS_PATH=/configs
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=${MINIO_ROOT_USER:-inpe_admin}
+      - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env (openssl rand -hex 32)}
+    env_file:
+      - .env
+    networks:
+      - dissmodel-net
+    depends_on:
+      - redis
+      - minio
+
   # ── Streamlit CA Explorer ─────────────────────────────────────────────────
   streamlit-ca:
     build:
@@ -291,3 +332,5 @@ volumes:
     name: dissmodel-prod-configs-data
   cubes-data:
     name: dissmodel-prod-cubes-data
+  steps-cache:
+    name: dissmodel-prod-steps-cache

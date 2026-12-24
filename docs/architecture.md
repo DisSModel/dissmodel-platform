@@ -9,9 +9,10 @@ Development stack (`docker-compose.yml`):
 | `api` | `services/api` (FastAPI) | receives jobs, builds the `ExperimentRecord`, queues it; serves records, uploads and download links |
 | `worker` | `services/worker` | takes jobs from the queue and runs them; one job at a time per worker |
 | `cube-worker` | `services/worker` (`python -m worker.cube_worker`) | builds DisSCube cubes from `queue:cubes` into the `cubes-data` volume, which the workers read; see [Cubes](cubes.md) |
+| `pipeline-worker` | `services/worker` (`python -m worker.pipeline_worker`) | runs pipelines from `queue:pipelines`: registered steps between a cube and a model, then queues the model job; see [Official cubes, steps and pipelines](pipelines.md) |
 | `redis` | `redis:7-alpine` | the job queues and the records (`experiment:<id>`), with append-only persistence |
 | `minio` | `minio/minio` | S3-compatible storage: buckets `dissmodel-inputs` and `dissmodel-outputs` |
-| `configs-sync` | `alpine/git` | clones `CONFIGS_REPO` and pulls it on a timer into a volume shared read-only with `api` and `worker` |
+| `configs-sync` | `alpine/git` | clones `CONFIGS_REPO` (the institution's registry) and pulls it on a timer into a volume shared read-only with `api`, `worker`, `cube-worker` and `pipeline-worker` |
 | `jupyter` | `services/jupyter` | JupyterLab with DisSModel, DisSCube and DisSLUCC, for exploring and submitting jobs |
 
 The production stack (`docker-compose.prod.yml`) adds `nginx` in front of everything (paths under `/dissmodel/`) and two Streamlit explorers from `dissmodel-ca` and `dissmodel-sysdyn`; see [Deployment](deployment.md).
@@ -58,6 +59,10 @@ A cancelled job (`DELETE /job/{id}`) is removed from the queue; if the worker ha
 | `services/worker/compare.py` | output comparison for reproductions |
 | `services/worker/api_registry.py` | reading specs from the registry checkout |
 | `services/worker/storage.py` | MinIO client and helpers |
+| `services/worker/cubes.py`, `cube_worker.py` | cubes: ids, safety of pipeline files, building, reading by reference |
+| `services/worker/official_cubes.py` | official cubes of the registry (`cubes/`), and queuing the new ones |
+| `services/worker/steps.py` | registered steps (`steps/`): loading, fetching files by SHA-256, running (standard library only) |
+| `services/worker/pipelines.py`, `pipeline_worker.py` | pipelines (`pipelines/` or a request): checking the chain, running it, the chain in the record |
 | `services/worker/executors/` | place for executors bundled with the platform (empty) |
 
 The API imports the `worker` package to build records. In the Compose files `services/worker` is mounted into the API container for that; the API image alone does not contain it.

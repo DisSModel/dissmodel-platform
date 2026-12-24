@@ -1,6 +1,40 @@
 # Model registry
 
-A model spec is a TOML file that says which executor to run and with which coefficients. Specs live in a git repository (the registry), one file per model in `models/`. Keeping them in git means each record can point to the commit that defined the model, and calibrated coefficients are data under version control rather than constants in code.
+The registry is a git repository that says what a server may run. It has four folders:
+
+| Folder | What it holds | Page |
+|---|---|---|
+| `models/` | model specs, one TOML per executor | this page |
+| `cubes/` | official cubes: DisSCube recipes the server builds | [Official cubes, steps and pipelines](pipelines.md) |
+| `steps/` | registered steps: scripts pinned by SHA-256 that prepare files between cube and model | same |
+| `pipelines/` | registered pipelines: cube, steps and model in one file | same |
+
+and `allowed_domains.toml`, the hosts cube sources and step files may come from.
+
+## One registry per institution
+
+The platform is not one shared service: each institution runs its own server, and each server follows its own registry. [DisSModel/dissmodel-configs](https://github.com/DisSModel/dissmodel-configs) is the model to start from: the folder layout, the checker (`scripts/check_registry.py`), its CI and a few examples. An institution forks it (for example into its own GitHub organization) and sets the fork in `.env`:
+
+```bash
+CONFIGS_REPO=https://github.com/<your organization>/dissmodel-configs.git
+CONFIGS_BRANCH=main
+```
+
+The code of the platform names no institution. A fork, rather than a copy from a template, keeps receiving the changes of the layout and of the checker from DisSModel, and a good recipe of one institution can go up to the model by pull request and serve the others. Since a cube's id is the SHA-256 of its recipe, the same recipe gives the same cube on every server.
+
+## Asking for a model, a cube or a step
+
+A researcher opens a pull request to the institution's registry with the new spec, recipe, step or pipeline:
+
+1. **Checks.** CI runs `scripts/check_registry.py --validate --fetch-steps`: structure and names, pinned packages, `disscube validate` on each recipe (it downloads nothing), a SHA-256 for every downloaded source and step file, every host in `allowed_domains.toml`, step files that match their SHA-256, and pipelines whose connections point to earlier outputs.
+2. **Review.** Whoever runs the server looks at size, sources and use, and merges.
+3. **Effect.** `configs-sync` pulls the merge; new models and steps apply to the next request, and the cube worker builds new official cubes by itself.
+
+The merge is the authorization, and the pull request stays as the public record of who asked for what and why. Admin keys only build or delete cubes by hand and force a sync.
+
+## Model specs
+
+A model spec is a TOML file that says which executor to run and with which coefficients, one file per model in `models/`. Keeping them in git means each record can point to the commit that defined the model, and calibrated coefficients are data under version control rather than constants in code.
 
 ## Spec format
 
@@ -75,7 +109,7 @@ To publish a change:
 
 1. Commit and push the spec to the registry repository.
 2. Wait for the next pull, or restart the sidecar to pull now: `docker compose restart configs-sync`.
-3. `POST /admin/sync` reports the commit (`head`) that new jobs will record.
+3. `POST /admin/sync` (admin key) reports the commit (`head`) that new jobs will record and queues the new official cubes.
 
 A record keeps the commit and the full spec it was created with; a later change to the file does not affect it, nor its reproductions.
 
@@ -90,7 +124,7 @@ Inline specs come from anyone with an API key, so by default they may not set `p
 ```bash
 curl -H "X-API-Key: $KEY" http://localhost:8000/models                    # list
 curl -H "X-API-Key: $KEY" http://localhost:8000/models/lucc_continuous    # one spec
-curl -X POST -H "X-API-Key: $KEY" http://localhost:8000/admin/sync        # commit in use
+curl -X POST -H "X-API-Key: $ADMIN_KEY" http://localhost:8000/admin/sync  # commit in use
 ```
 
 A spec that does not parse appears in `GET /models` with an `error` field instead of disappearing from the list.

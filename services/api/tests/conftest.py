@@ -20,6 +20,7 @@ for p in (str(API), str(SERVICES)):
         sys.path.insert(0, p)
 
 KEY = "test-key"
+ADMIN = "admin-key"
 TOML = """
 [model]
 name = "toy"
@@ -43,6 +44,7 @@ def api(tmp_path, monkeypatch):
     redis = fakeredis.FakeRedis(decode_responses=True)
     monkeypatch.setattr(main, "redis_client", redis)
     monkeypatch.setattr(main, "_VALID_KEYS", {KEY})
+    monkeypatch.setattr(main, "_ADMIN_KEYS", {ADMIN})
 
     client = TestClient(main.app)  # no `with`: the lifespan (MinIO) does not run
     client.headers["X-API-Key"] = KEY

@@ -78,6 +78,7 @@ services:
       - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD:-inpe_secret_2024}
       - DISSMODEL_LOG_LEVEL=${DISSMODEL_LOG_LEVEL:-INFO}
       - API_KEYS=${API_KEYS:-dev-key}
+      - API_ADMIN_KEYS=${API_ADMIN_KEYS:-dev-admin-key}
       - CONFIGS_PATH=/configs
       - DISSMODEL_OUTPUT_ROOT=${DISSMODEL_OUTPUT_ROOT:-s3://dissmodel-outputs/experiments}
       - CONFIGS_SYNC_INTERVAL=${CONFIGS_SYNC_INTERVAL:-900}
@@ -148,13 +149,51 @@ services:
     volumes:
       - ./data/inputs:/data/inputs:ro
       - cubes-data:/data/cubes
+      - configs-data:/configs:ro          # official cubes: cubes/ of the registry
       - ./services/worker:/app/worker
     environment:
       - REDIS_HOST=${REDIS_HOST:-redis}
       - REDIS_PORT=${REDIS_PORT:-6379}
       - DISSMODEL_LOG_LEVEL=${DISSMODEL_LOG_LEVEL:-INFO}
       - DISSMODEL_CUBES_ROOT=/data/cubes
-      - DISSCUBE_CACHE_DIR=/data/cubes/_cache
+      # DisSCube 0.6.1 reads network_cost targets from $XDG_CACHE_HOME/disscube
+      # whatever DISSCUBE_CACHE_DIR says: keep the two the same folder.
+      - XDG_CACHE_HOME=/data/cubes/_cache
+      - DISSCUBE_CACHE_DIR=/data/cubes/_cache/disscube
+      - CONFIGS_PATH=/configs
+      - DISSMODEL_OFFICIAL_AUTOBUILD=${DISSMODEL_OFFICIAL_AUTOBUILD:-1}
+      - DISSMODEL_OFFICIAL_SYNC_INTERVAL=${DISSMODEL_OFFICIAL_SYNC_INTERVAL:-300}
+      - MINIO_ENDPOINT=${MINIO_ENDPOINT:-minio:9000}
+      - MINIO_ACCESS_KEY=${MINIO_ROOT_USER:-inpe_admin}
+      - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD:-inpe_secret_2024}
+    env_file:
+      - .env
+    networks:
+      - dissmodel-net
+    depends_on:
+      - redis
+      - minio
+
+  # ── Pipeline worker: registered steps between a cube and a model ─────────
+  # POST /pipelines; runs only steps of the registry (steps/ of the configs),
+  # then queues the model as an ordinary job.
+  pipeline-worker:
+    build:
+      context: ./services/worker
+      dockerfile: Dockerfile
+    command: ["python", "-m", "worker.pipeline_worker"]
+    restart: unless-stopped
+    volumes:
+      - cubes-data:/data/cubes:ro
+      - configs-data:/configs:ro
+      - steps-cache:/data/steps
+    environment:
+      - REDIS_HOST=${REDIS_HOST:-redis}
+      - REDIS_PORT=${REDIS_PORT:-6379}
+      - DISSMODEL_LOG_LEVEL=${DISSMODEL_LOG_LEVEL:-INFO}
+      - DISSMODEL_CUBES_ROOT=/data/cubes
+      - DISSMODEL_STEPS_CACHE=/data/steps
+      - CONFIGS_PATH=/configs
       - MINIO_ENDPOINT=${MINIO_ENDPOINT:-minio:9000}
       - MINIO_ACCESS_KEY=${MINIO_ROOT_USER:-inpe_admin}
       - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD:-inpe_secret_2024}
@@ -221,3 +260,5 @@ volumes:
     name: dissmodel-configs-data
   cubes-data:
     name: dissmodel-cubes-data
+  steps-cache:
+    name: dissmodel-steps-cache

@@ -111,7 +111,12 @@ def _sources(state: dict) -> list[dict]:
     return list(seen.values())
 
 
-def item(base: str, state: dict, sign: Signer) -> dict:
+def item(base: str, state: dict, sign: Signer, official: str | None = None) -> dict:
+    """
+    ``official`` is the name of the registry recipe whose cube this is, if
+    any: the Item is then titled by that name, ``dissmodel:uri`` is
+    ``cube://<name>`` and ``dissmodel:official`` carries it.
+    """
     cid = state["id"]
     grid = state.get("grid") or {}
     west, south, east, north = state["bbox_wgs84"]
@@ -119,7 +124,7 @@ def item(base: str, state: dict, sign: Signer) -> dict:
         [west, south], [east, south], [east, north], [west, north], [west, south]]]}
 
     properties: dict[str, Any] = {
-        "title": state.get("name") or cid[:12],
+        "title": official or state.get("name") or cid[:12],
         "datetime": state.get("built_at") or state.get("finished_at"),
         "created": state.get("built_at") or state.get("finished_at"),
         "proj:code": f"EPSG:{grid['epsg']}" if grid.get("epsg") else None,
@@ -128,8 +133,11 @@ def item(base: str, state: dict, sign: Signer) -> dict:
         "proj:bbox": grid.get("bounds"),
         "processing:software": {"disscube": state.get("disscube")},
         "processing:lineage": "Built with disscube fetch, run and export from the pipeline files of this cube.",
-        "dissmodel:uri": f"cube://{cid}",
+        "dissmodel:uri": f"cube://{official or cid}",
+        "dissmodel:id": cid,
         "dissmodel:values_sha256": state.get("values_sha256"),
+        "dissmodel:official": official,
+        "keywords": ["official"] if official else None,
     }
     if not grid.get("epsg") and grid.get("wkt2"):
         properties["proj:wkt2"] = grid["wkt2"]
@@ -190,9 +198,13 @@ def item(base: str, state: dict, sign: Signer) -> dict:
     }
 
 
-def item_collection(base: str, states: list[dict], sign: Signer) -> dict:
+def item_collection(base: str, states: list[dict], sign: Signer, official: dict[str, str] | None = None) -> dict:
+    """Every ready cube; the official ones (``official``: id -> name) first, by name."""
     href = f"{base}/stac/collections/{COLLECTION_ID}/items"
-    items = [item(base, s, sign) for s in states if stac_ready(s)]
+    names = official or {}
+    ready = sorted((s for s in states if stac_ready(s)),
+                   key=lambda s: (s["id"] not in names, names.get(s["id"], ""), s.get("built_at") or ""))
+    items = [item(base, s, sign, names.get(s["id"])) for s in ready]
     return {
         "type": "FeatureCollection",
         "features": items,

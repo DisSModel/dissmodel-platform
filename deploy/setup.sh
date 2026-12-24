@@ -33,11 +33,11 @@ if [ ! -f .env ]; then
     cp .env.example .env
     chmod 600 .env
     # Fill the empty secrets with random values.
-    for var in MINIO_ROOT_PASSWORD API_KEYS JUPYTER_TOKEN; do
+    for var in MINIO_ROOT_PASSWORD API_KEYS API_ADMIN_KEYS JUPYTER_TOKEN; do
         sed -i.bak "s|^${var}=$|${var}=$(openssl rand -hex 32)|" .env
     done
     rm -f .env.bak
-    echo "✅ .env created with random MINIO_ROOT_PASSWORD, API_KEYS and JUPYTER_TOKEN."
+    echo "✅ .env created with random MINIO_ROOT_PASSWORD, API_KEYS, API_ADMIN_KEYS and JUPYTER_TOKEN."
     echo "   Your API key and Jupyter token are in .env. Review the other values."
 else
     echo "✅ .env already exists"

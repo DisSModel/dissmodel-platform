@@ -11,6 +11,8 @@ Before, the platform only received the finished GeoTIFF: the cube was built on s
 
 ## Building a cube
 
+Official cubes, the recipes reviewed in the registry, are built by themselves; see [Official cubes, steps and pipelines](pipelines.md). Building any other cube is for admin keys (`API_ADMIN_KEYS`):
+
 ```json
 POST /cubes
 {"pipeline_toml": "<text of the pipeline file>",
@@ -24,6 +26,7 @@ The **cube worker** (`python -m worker.cube_worker`, the `cube-worker` service) 
 | File | Content |
 |---|---|
 | `cube.tif` | every derived variable, one named band each, as a Cloud Optimized GeoTIFF (COG) |
+| `export.tif` | the file `disscube export` wrote, unchanged; registered pipeline steps read it (see [Official cubes, steps and pipelines](pipelines.md#why-steps-read-exporttif)) |
 | `workspace/` | DisSCube's catalog and store, and `run.json` |
 | `manifest.json` | id, checksums, variables, grid, DisSCube version, `run.json` |
 
@@ -33,7 +36,7 @@ It is built in a temporary folder and moved into place at the end, so a model jo
 
 ## Reading a cube in a model job
 
-`input_dataset = "cube://<id>"` in `/submit_job` or `/submit_job_inline`. The API refuses the job (409) until the cube is `ready`, and (400) if `vars` names a variable the cube does not have. The model worker reads `cube.tif` from the volume (mounted read-only), or copies the requested bands in order. Band names reach the executor as for any GeoTIFF, so `band_map` renames them for the model (see Variable mapping in [Executors](executors.md)).
+`input_dataset = "cube://<id>"`, or `"cube://<name>"` for an official cube, in `/submit_job` or `/submit_job_inline`; `?values_sha256=<hex>` makes the API refuse a cube whose content is another (an official cube brings the value of its recipe). The API refuses the job (409) until the cube is `ready`, and (400) if `vars` names a variable the cube does not have. The model worker reads `cube.tif` from the volume (mounted read-only), or copies the requested bands in order. Band names reach the executor as for any GeoTIFF, so `band_map` renames them for the model (see Variable mapping in [Executors](executors.md)).
 
 The record keeps `source.uri = "cube://<id>?vars=..."`, `source.type = "cube"`, `source.checksum` = the cube's `cube_sha256`, and `metrics["cube"]` with the id, variables, `values_sha256`, DisSCube version and name. `POST /experiments/{id}/reproduce` reads the same cube again.
 
@@ -76,4 +79,4 @@ The executor of the same name (see [Executors](executors.md)) still runs a pipel
 
 ## Open LUCC
 
-The 10.56 km cell space of [open-lucc-workflow](open-lucc.md) is a cube: `pipeline/grid/sources.toml` as `sources_toml` and the file `scripts/render_pipeline.py --name br_10km` writes as `pipeline_toml`. Two steps of the workflow are not DisSCube steps yet and still run on the computer: `complete_input.py` (takes incomplete coastal and border cells out of the mask) and `make_demand.py` (the demand table).
+The 10.56 km cell space of [open-lucc-workflow](open-lucc.md) is the official cube `br_10km`: `pipeline/grid/sources.toml` and the file `scripts/render_pipeline.py --name br_10km` writes, copied unchanged into `cubes/br_10km/` of the registry. Its two other preparation steps, `complete_input.py` and `make_demand.py`, are registered steps, and the registered pipeline `open_lucc_br_10km` runs the whole chain on the server ([Official cubes, steps and pipelines](pipelines.md)).

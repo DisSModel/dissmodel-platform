@@ -7,6 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Official cubes, registered steps and pipelines
+
+- **Official cubes.** DisSCube recipes reviewed in the registry (`cubes/<name>/`
+  of dissmodel-configs: `cube.toml`, `pipeline.toml`, `sources.toml`). The cube
+  worker builds the ones this server does not have by itself
+  (`DISSMODEL_OFFICIAL_AUTOBUILD`, every `DISSMODEL_OFFICIAL_SYNC_INTERVAL`
+  seconds) and refuses a build whose `values_sha256` is not the declared one.
+  `GET /cubes/official`, `GET`/`POST /cubes/official/{name}`.
+- **Cubes by name and by content.** `cube://<name>` reads an official cube; the
+  API turns it into `cube://<id>?values_sha256=<declared>` before queuing.
+  Any cube URI may declare `values_sha256`; a cube with other content is
+  refused (409), at submission and again in the worker. The record keeps
+  `metrics["cube_request"]`.
+- **Key roles.** `API_ADMIN_KEYS`: only these build, rebuild and delete cubes
+  and call `/admin/sync` (which now also queues new official cubes).
+  `GET /whoami`. **Breaking:** `POST /cubes`, `DELETE /cubes/{id}` and
+  `/admin/sync` answer 403 to keys of `API_KEYS`; `deploy/setup.sh` fills
+  `API_ADMIN_KEYS`.
+- **Registered steps** (`steps/<name>/step.toml`, `services/worker/steps.py`):
+  scripts pinned file by file by SHA-256 at a commit, fetched and checked by
+  the worker, run as `python -E -s` in their own folder with a minimal
+  environment and a time limit.
+- **Pipelines** (`POST /pipelines`, `GET /pipelines[/{id}[/plan]]`,
+  `DELETE /pipelines/{id}`, `GET /pipelines/registry`, `GET /steps`): an official
+  cube, registered steps and a model in one request, from a registered pipeline
+  (`pipelines/<name>/`) or a file that only names registered parts. New
+  `pipeline-worker` service and `steps-cache` volume. Outputs go to
+  `s3://dissmodel-outputs/pipelines/<id>/` with their SHA-256 and are checked
+  against `[expected]`; the model job's record has `metrics["pipeline"]`.
+- **`export.tif`.** Cubes keep DisSCube's export beside the COG `cube.tif`, and
+  steps read it: a step that copies its input's profile (Open LUCC's
+  `complete_input.py`) wrote another file from the COG. With it the steps give
+  the workflow's input `6cf3e522…` and demand `cc1ecdcc…`. Older cubes get one
+  rewritten from `cube.tif`.
+- **Fix: DisSCube cache.** DisSCube 0.6.1 reads `network_cost` targets from
+  `$XDG_CACHE_HOME/disscube`, not from `DISSCUBE_CACHE_DIR`, so the cube
+  worker's cache (`/data/cubes/_cache`) gave an all-NaN `e_connport` for Open
+  LUCC. The Compose files now set `XDG_CACHE_HOME=/data/cubes/_cache` and
+  `DISSCUBE_CACHE_DIR=/data/cubes/_cache/disscube`; the cube worker warns when
+  they differ.
+- `examples/run_pipeline_locally.py`: the steps of a registered pipeline on a
+  client's computer, with the same code and checks.
+- Docs: new page *Official cubes, steps and pipelines*; registry (one fork per
+  institution, requests by pull request), cubes, API reference, architecture,
+  deployment, security, Open LUCC.
+
 ### Cubes as a service
 
 - `POST /cubes`, `GET /cubes`, `GET /cubes/{id}`, `DELETE /cubes/{id}`: the

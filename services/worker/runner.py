@@ -315,6 +315,32 @@ def build_record(req: JobRequest) -> ExperimentRecord:
     return record
 
 
+def build_record_from_spec(
+    model_name: str,
+    spec: dict,
+    model_commit: str,
+    input_dataset: str,
+    parameters: dict | None = None,
+    band_map: dict | None = None,
+) -> ExperimentRecord:
+    """
+    Record for a model run whose spec was already read and checked, as a
+    pipeline does (``worker.pipelines``): the spec of the registry, or one
+    reviewed beside a registered pipeline.
+    """
+    record = ExperimentRecord(
+        model_name    = model_name,
+        model_commit  = model_commit,
+        code_version  = _code_version(),
+        resolved_spec = spec,
+        band_map      = band_map or {},
+        parameters    = _merge_parameters(spec, parameters or {}),
+    )
+    _finish_record(record, input_dataset)
+    record.add_log(f"Record created by a pipeline — model={model_name} commit={model_commit}")
+    return record
+
+
 def build_record_inline(req: InlineJobRequest) -> ExperimentRecord:
     """
     Build an ExperimentRecord from an inline TOML spec.

@@ -88,7 +88,8 @@ def test_publish_includes_artifacts_and_metrics(api):
 
 def test_admin_sync_reports_head(api):
     client, _, _ = api
-    body = client.post("/admin/sync").json()
+    assert client.post("/admin/sync").status_code == 403
+    body = client.post("/admin/sync", headers={"X-API-Key": "admin-key"}).json()
     assert body["head"] == "local-dev"
 
 
@@ -286,6 +287,7 @@ def test_cancel_twice_is_400(api):
 
 # ── Cubes ─────────────────────────────────────────────────────────────────────
 
+AS_ADMIN = {"X-API-Key": "admin-key"}
 CUBE_TOML = 'schema = 1\nname = "demo"\n[[source]]\nid = "a"\ntype = "file"\npath = "/data/inputs/a.tif"\n'
 
 
@@ -293,11 +295,12 @@ def test_cube_is_queued_once(api):
     import json
 
     client, redis, _ = api
-    r = client.post("/cubes", json={"pipeline_toml": CUBE_TOML})
+    assert client.post("/cubes", json={"pipeline_toml": CUBE_TOML}).status_code == 403  # user key
+    r = client.post("/cubes", json={"pipeline_toml": CUBE_TOML}, headers=AS_ADMIN)
     assert r.status_code == 200, r.text
     cube = r.json()
     assert cube["status"] == "pending" and cube["uri"] == f"cube://{cube['id']}"
-    assert client.post("/cubes", json={"pipeline_toml": CUBE_TOML}).json()["id"] == cube["id"]
+    assert client.post("/cubes", json={"pipeline_toml": CUBE_TOML}, headers=AS_ADMIN).json()["id"] == cube["id"]
     assert redis.lrange("queue:cubes", 0, -1) == [f"build:{cube['id']}"]
     assert [c["id"] for c in client.get("/cubes").json()["cubes"]] == [cube["id"]]
     assert client.get(f"/cubes/{cube['id']}").json()["pipeline_toml"] == CUBE_TOML
@@ -306,14 +309,15 @@ def test_cube_is_queued_once(api):
     # A job cannot read it until it is ready
     job = {"model_name": "toy", "input_dataset": cube["uri"]}
     assert client.post("/submit_job", json=job).status_code == 409
-    assert client.delete(f"/cubes/{cube['id']}").status_code == 409
+    assert client.delete(f"/cubes/{cube['id']}", headers=AS_ADMIN).status_code == 409
     state = json.loads(redis.get(f"cube:{cube['id']}"))
     state.update(status="ready", variables=["forest"])
     redis.set(f"cube:{cube['id']}", json.dumps(state))
     assert client.post("/submit_job", json=job).status_code == 200
     bad = {"model_name": "toy", "input_dataset": cube["uri"] + "?vars=roads"}
     assert client.post("/submit_job", json=bad).status_code == 400
-    assert client.delete(f"/cubes/{cube['id']}").status_code == 200
+    assert client.delete(f"/cubes/{cube['id']}").status_code == 403
+    assert client.delete(f"/cubes/{cube['id']}", headers=AS_ADMIN).status_code == 200
     assert redis.lrange("queue:cubes", 0, 0) == [f"delete:{cube['id']}"]
 
 
@@ -322,9 +326,11 @@ def test_cube_rejects_unsafe_sources(api):
     for toml in ('[[source]]\nid = "a"\ntype = "file"\npath = "/etc/passwd"\n',
                  '[[source]]\nid = "a"\ntype = "file"\npath = "x.nc"\nurl = "https://e.org/x.nc"\n',
                  "not toml ="):
-        assert client.post("/cubes", json={"pipeline_toml": toml}).status_code == 400
+        assert client.post("/cubes", json={"pipeline_toml": toml}, headers=AS_ADMIN).status_code == 400
     assert client.get("/cubes/" + "0" * 64).status_code == 404
-    assert client.post("/submit_job", json={"model_name": "toy", "input_dataset": "cube://nope"}).status_code == 400
+    # Not an id, and no official cube of that name
+    assert client.post("/submit_job", json={"model_name": "toy", "input_dataset": "cube://nope"}).status_code == 404
+    assert client.post("/submit_job", json={"model_name": "toy", "input_dataset": "cube://No/pe"}).status_code == 400
 
 
 def _ready_cube(redis, cid="a" * 64):
