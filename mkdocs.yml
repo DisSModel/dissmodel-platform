@@ -23,6 +23,7 @@ nav:
   - Executors: executors.md
   - Input and output data: data.md
   - Cubes: cubes.md
+  - Official cubes, steps and pipelines: pipelines.md
   - Open LUCC on the platform: open-lucc.md
   - API reference: api-reference.md
   - Security: security.md

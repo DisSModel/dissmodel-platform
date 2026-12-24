@@ -40,6 +40,9 @@ Read from `.env` by Compose. `.env.example` lists them all with their defaults; 
 | `MINIO_ROOT_USER` | MinIO; passed as `MINIO_ACCESS_KEY` | `inpe_admin` |
 | `MINIO_URL` | API, presigned links | `http://localhost:19000` |
 | `API_KEYS` | API | production: required; development: `dev-key` (public). `change-me` is ignored |
+| `API_ADMIN_KEYS` | API: keys that may also build and delete cubes and call `/admin/sync` | production: empty (nobody); development: `dev-admin-key` (public). `deploy/setup.sh` fills it |
+| `DISSMODEL_OFFICIAL_AUTOBUILD`, `DISSMODEL_OFFICIAL_SYNC_INTERVAL` | `cube-worker`: build the official cubes of the registry by themselves, looking every N seconds | on, 300 s |
+| `DISSMODEL_STEPS_CACHE` | `pipeline-worker`: where step files are kept, by SHA-256 | `~/.cache/dissmodel-steps`; Compose: `/data/steps` (the `steps-cache` volume) |
 | `JUPYTER_TOKEN` | JupyterLab login | production: required; development: random, in the container log |
 | `DISSMODEL_INLINE_MODULES` | API, worker | `dissmodel,disslucc,disscube,worker.executors` |
 | `DISSMODEL_INLINE_ALLOW_PACKAGES` | API, worker: lets inline specs set `package` and any `executor_module` | off |
@@ -56,9 +59,11 @@ Read from `.env` by Compose. `.env.example` lists them all with their defaults; 
 | `DISSMODEL_PACKAGE_CONSTRAINTS` | worker: pin the image's versions when installing `package` (0 = off) | on |
 | `DISSMODEL_QGIS_COPY` | worker: write `output_qgis.tif`/`.qml` next to GeoTIFF outputs (0 = off) | on |
 | `DISSMODEL_CUBE_FILE_ROOTS` | worker: folders that `disscube_pipeline` file sources may read | `/data/inputs` |
-| `DISSCUBE_CACHE_DIR` | worker: cache of the sources DisSCube downloads | `~/.cache/disscube`; `cube-worker`: `/data/cubes/_cache` |
+| `DISSCUBE_CACHE_DIR` | worker: cache of the sources DisSCube downloads | `~/.cache/disscube`; `cube-worker`: `/data/cubes/_cache/disscube`, with `XDG_CACHE_HOME=/data/cubes/_cache` (see below) |
 | `DISSMODEL_CUBES_PUBLISH` | `cube-worker`: copy each built cube to `s3://dissmodel-outputs/cubes/<id>/` (0 = off) | on |
 | `DISSMODEL_CUBES_ROOT` | `cube-worker` (writes), worker (reads): where cubes are kept | `/data/cubes` (the `cubes-data` volume) |
+
+**DisSCube's cache.** DisSCube 0.6.1 reads the `targets` of a `network_cost` derivation (Open LUCC's ports, for `e_connport`) from its default cache, `$XDG_CACHE_HOME/disscube/raw`, whatever `DISSCUBE_CACHE_DIR` says. With the two in different places that variable comes out all NaN, and Open LUCC's `complete_input.py` then refuses the cube. The Compose files set `XDG_CACHE_HOME` so that both are the same folder, and the cube worker warns at start when they are not. An official cube's `values_sha256` catches such a build anyway.
 
 Set inside the Compose files: `CONFIGS_PATH` (`/configs`). The code also reads `REDIS_PASSWORD`, `WORKER_ID` (default: the container's host name, unique per worker) and `MINIO_SECURE`. Leave `MINIO_SECURE` unset unless MinIO is served over TLS: `dissmodel` 0.7.0 treats any non-empty value, including `false`, as true.
 

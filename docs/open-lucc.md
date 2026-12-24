@@ -2,6 +2,19 @@
 
 [LambdaGeo/open-lucc-workflow](https://github.com/LambdaGeo/open-lucc-workflow) (tag `v1.2.0`) builds a land-use input raster for Brazil from open data with DisSCube and runs the DisSLUCC saturation executor on it. Both stages can run on the platform: the cell space as a cube (`POST /cubes`), and the model with `lucc_continuous_saturation`. Two steps of the workflow stay on your computer, because they are the workflow's own scripts: `scripts/complete_input.py` (fills the cells at the coast and borders) and `scripts/make_demand.py` (the demand table, derived from the input raster).
 
+
+## On the server, in one request
+
+The registry has the whole chain: the official cube `br_10km`, the registered steps `olucc_complete_input` and `olucc_make_demand` (the two scripts at tag `v1.2.0`, pinned by SHA-256) and the registered pipeline `open_lucc_br_10km`, with the verification model's spec and the checksums the workflow reports ([Official cubes, steps and pipelines](pipelines.md)).
+
+```bash
+curl -X POST -H "X-API-Key: $KEY" -H "Content-Type: application/json" \
+     -d '{"name": "open_lucc_br_10km"}' http://localhost:8000/pipelines
+curl -H "X-API-Key: $KEY" http://localhost:8000/pipelines/<id>          # stage by stage
+```
+
+On 24 Dec 2026 the pipeline, run with the platform's code in one process (Redis and MinIO replaced by in-memory and local stand-ins), gave the workflow's input (`6cf3e522…`), demand (`cc1ecdcc…`) and output (`f060cc08…`) from the official cube, with every `[expected]` check passing; the model took 2071 s. The rest of this page is the way that came before: the cube on the platform, the two steps on your computer.
+
 ## 1. The input raster
 
 On the platform, as a [cube](cubes.md): DisSCube downloads and checks every source declared in `pipeline/grid/sources.toml`.

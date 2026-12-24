@@ -27,6 +27,17 @@ The platform can also build a [DisSCube](https://github.com/DisSModel/disscube) 
 - A model job reads it by reference, `input_dataset = "cube://<id>"`, and its record names the cube and the cube's checksums.
 - `GET /stac` is a read-only STAC 1.1 catalog of the ready cubes (collection `cubes`), with named bands, the GeoTIFF as a COG and each source with its SHA-256.
 
+## Official cubes, steps and pipelines
+
+Each institution runs its own server, which follows its own fork of [dissmodel-configs](https://github.com/DisSModel/dissmodel-configs) (`CONFIGS_REPO` in `.env`). A merged pull request there is what puts a model, a cube, a step or a pipeline on the server:
+
+- **Official cubes** (`cubes/<name>/`): DisSCube recipes the server builds by itself, checked against the `values_sha256` they declare. Jobs read them as `cube://<name>`.
+- **Registered steps** (`steps/<name>/`): scripts that prepare files between the cube and the model, pinned by SHA-256 at a commit of the repository they come from. The server runs only these, never code sent by a client.
+- **Pipelines** (`POST /pipelines`): cube, steps and model in one request, followed stage by stage; the model's record carries the whole chain.
+- **Roles**: keys of `API_ADMIN_KEYS` build and delete cubes by hand; the others read and run.
+
+[Official cubes, steps and pipelines](docs/pipelines.md) explains it; the registered pipeline `open_lucc_br_10km` runs the Open LUCC model at 10.56 km in one request.
+
 [Cubes](docs/cubes.md) explains each step. [Open LUCC](docs/open-lucc.md) and its [10.56 km report](docs/reports/open-lucc-10km-cubes-2026-12.md) run the Open LUCC model from cube to map with the article's checksums (`examples/open_lucc_with_cube.py`).
 
 ## Quick start
@@ -66,6 +77,7 @@ The script submits the job, waits for it, asks for a reproduction and prints whe
 - [Model registry](docs/registry.md): model specs in TOML and how parameters are merged
 - [Executors](docs/executors.md): writing and testing a `ModelExecutor`
 - [Cubes](docs/cubes.md): building DisSCube cubes on the platform, `cube://` inputs and the STAC catalog
+- [Official cubes, steps and pipelines](docs/pipelines.md): recipes and steps of the registry, `POST /pipelines`
 - [Open LUCC](docs/open-lucc.md): the Open LUCC model on the platform
 - [Input and output data](docs/data.md)
 - [API reference](docs/api-reference.md)

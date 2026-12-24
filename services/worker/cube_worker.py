@@ -17,6 +17,7 @@ import os
 import socket
 import time
 from datetime import UTC, datetime
+from pathlib import Path
 
 import redis
 
@@ -98,6 +99,17 @@ def process(item: str) -> None:
         save(state)
         logger.error(f"[{WORKER_ID}] Cube {cid[:12]} failed: {exc}")
         return
+    expected = state.get("expected_values_sha256")
+    if expected and manifest["values_sha256"] != expected:
+        # An official recipe that gave other content: kept on the volume to
+        # look at, never served to a job (only ``ready`` cubes are read).
+        state.update(status="failed", finished_at=now(), values_sha256=manifest["values_sha256"],
+                     variables=manifest["variables"], disscube=manifest["disscube"],
+                     error=(f"content differs from the official recipe '{state.get('official')}': "
+                            f"values_sha256 {manifest['values_sha256'][:12]}, expected {expected[:12]}"))
+        save(state)
+        logger.error(f"[{WORKER_ID}] Cube {cid[:12]}: {state['error']}")
+        return
     try:
         state["s3_uri"] = publish(cid)
     except Exception as exc:  # noqa: BLE001 — the cube is usable on the volume anyway
@@ -126,11 +138,66 @@ def recover() -> None:
         logger.warning(f"[{WORKER_ID}] Requeued {item}")
 
 
+def official_interval() -> float | None:
+    """Seconds between looks at the registry for new official cubes; None when turned off."""
+    from worker.storage import env_flag
+
+    if not env_flag("DISSMODEL_OFFICIAL_AUTOBUILD", True):
+        return None
+    try:
+        return max(30.0, float(os.getenv("DISSMODEL_OFFICIAL_SYNC_INTERVAL", "300")))
+    except ValueError:
+        return 300.0
+
+
+def queue_official() -> None:
+    """Queue the official cubes of the registry that this server has not built yet."""
+    from worker.official_cubes import queue_missing
+
+    try:
+        names = queue_missing(redis_client)
+    except Exception as exc:  # noqa: BLE001 — a broken registry must not stop the worker
+        logger.warning(f"[{WORKER_ID}] Could not read the official cubes: {exc}")
+        return
+    for name in names:
+        logger.info(f"[{WORKER_ID}] Official cube '{name}' is new in the registry: queued")
+
+
+def check_cache_layout() -> None:
+    """
+    DisSCube 0.6.1 looks for network_cost targets in its default cache
+    (pooch.os_cache("disscube")/raw), not in DISSCUBE_CACHE_DIR. When the two
+    differ, a variable such as Open LUCC's e_connport comes out all NaN.
+    The compose files set XDG_CACHE_HOME so that they are the same folder.
+    """
+    custom = os.getenv("DISSCUBE_CACHE_DIR") or os.getenv("DISSCUBE_CACHE")
+    if not custom:
+        return
+    try:
+        import pooch
+
+        default = Path(pooch.os_cache("disscube")).resolve()
+    except Exception:  # noqa: BLE001
+        return
+    if Path(custom).resolve() != default:
+        logger.warning(
+            f"[{WORKER_ID}] DISSCUBE_CACHE_DIR={custom} differs from DisSCube's default cache {default}; "
+            "network_cost targets are read from the default one. Set XDG_CACHE_HOME so that "
+            "$XDG_CACHE_HOME/disscube is DISSCUBE_CACHE_DIR (see docs/deployment.md)."
+        )
+
+
 def main() -> None:
     logger.info(f"Cube worker {WORKER_ID} starting")
+    check_cache_layout()
     recover()
+    interval = official_interval()
+    next_look = 0.0
     while True:
         try:
+            if interval is not None and time.monotonic() >= next_look:
+                queue_official()
+                next_look = time.monotonic() + interval
             item = redis_client.blmove(CUBE_QUEUE, PROCESSING, 5, "RIGHT", "LEFT")
             if item is None:
                 continue

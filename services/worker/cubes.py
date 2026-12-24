@@ -9,6 +9,11 @@ the API and read by any model job by reference::
 
     input_dataset = "cube://<cube_id>"                    # every variable
     input_dataset = "cube://<cube_id>?vars=forest,roads"  # a subset of bands
+    input_dataset = "cube://<cube_id>?values_sha256=<hex>" # refused if the content differs
+
+The API also takes the name of an official cube of the registry
+(``cube://br_10km``, see ``worker.official_cubes``) and turns it into the
+id before the job is queued, so a record always names an id.
 
 The cube id is the SHA-256 of the pipeline file and of the optional sources
 file, so the same files always name the same cube and are never built
@@ -18,6 +23,10 @@ shared by the cube worker, read-write, and the model workers, read-only):
     workspace/      DisSCube's catalog.db, store/ and run.json
     cube.tif        every derived variable, as `disscube export` writes it,
                     saved as a Cloud Optimized GeoTIFF
+    export.tif      the file `disscube export` wrote, unchanged: what a
+                    client gets from the same recipe on its own computer,
+                    and what registered pipeline steps read (their output
+                    files depend on the input's layout, see export_input)
     manifest.json   id, checksums, variables, DisSCube version, run.json
 
 The state of each cube (``pending``, ``building``, ``ready``, ``failed``)
@@ -44,6 +53,7 @@ CUBE_SCHEME = "cube://"
 CUBE_QUEUE = "queue:cubes"
 CUBE_KEY_PREFIX = "cube:"
 CUBE_TIF = "cube.tif"
+EXPORT_TIF = "export.tif"
 MANIFEST = "manifest.json"
 DEFAULT_CUBES_ROOT = "/data/cubes"
 DEFAULT_FILE_ROOTS = "/data/inputs"
@@ -74,16 +84,51 @@ def is_cube_uri(uri: str | None) -> bool:
     return bool(uri) and str(uri).startswith(CUBE_SCHEME)
 
 
-def parse_cube_uri(uri: str) -> tuple[str, list[str] | None]:
-    """``cube://<id>?vars=a,b`` -> (id, ["a", "b"]); vars is None for every variable."""
+HEX64 = frozenset("0123456789abcdef")
+
+
+def is_cube_id(ref: str) -> bool:
+    return len(ref) == 64 and all(c in HEX64 for c in ref)
+
+
+def parse_cube_ref(uri: str) -> tuple[str, list[str] | None, str | None]:
+    """
+    ``cube://<ref>?vars=a,b&values_sha256=<hex>`` -> (ref, ["a", "b"], hex).
+    ``ref`` is an id or the name of an official cube; it is not checked here.
+    """
     if not is_cube_uri(uri):
         raise ValueError(f"not a cube URI: {uri!r}")
     parsed = urlparse(uri)
-    cid = parsed.netloc or parsed.path.strip("/")
-    cube_dir(cid)   # validates the id
-    raw = parse_qs(parsed.query).get("vars")
+    ref = parsed.netloc or parsed.path.strip("/")
+    query = parse_qs(parsed.query)
+    unknown = sorted(set(query) - {"vars", "values_sha256"})
+    if unknown:
+        raise ValueError(f"cube URI {uri!r}: unknown parameters {unknown} (vars, values_sha256)")
+    raw = query.get("vars")
     names = [v for part in raw for v in part.split(",") if v] if raw else None
-    return cid, names or None
+    given = query.get("values_sha256")
+    expected = given[-1] if given else None
+    if expected is not None and not is_cube_id(expected):
+        raise ValueError(f"cube URI {uri!r}: values_sha256 must be 64 lowercase hex digits")
+    return ref, names or None, expected
+
+
+def parse_cube_uri(uri: str) -> tuple[str, list[str] | None]:
+    """``cube://<id>?vars=a,b`` -> (id, ["a", "b"]); vars is None for every variable."""
+    cid, names, _ = parse_cube_ref(uri)
+    cube_dir(cid)   # validates the id
+    return cid, names
+
+
+def make_cube_uri(cid: str, names: list[str] | None = None, values_sha256: str | None = None) -> str:
+    """The canonical URI: id, then vars, then values_sha256."""
+    cube_dir(cid)
+    query = []
+    if names:
+        query.append("vars=" + ",".join(names))
+    if values_sha256:
+        query.append(f"values_sha256={values_sha256}")
+    return f"{CUBE_SCHEME}{cid}" + ("?" + "&".join(query) if query else "")
 
 
 def read_manifest(cid: str) -> dict:
@@ -275,6 +320,7 @@ def build_cube(cid: str, pipeline_text: str, sources_text: str | None) -> dict:
     tmp = Path(tempfile.mkdtemp(prefix=f".{cid[:12]}-", dir=target.parent))
     try:
         output, run_json = run_pipeline(pipeline_text, sources_text, tmp)
+        shutil.copyfile(output, tmp / EXPORT_TIF)
         to_cog(output)
         info = describe(output)
         variables = [b["name"] for b in info["bands"]]
@@ -282,6 +328,7 @@ def build_cube(cid: str, pipeline_text: str, sources_text: str | None) -> dict:
             "id": cid,
             "name": tomllib.loads(pipeline_text).get("name"),
             "cube_sha256": _sha256_file(output),
+            "export_sha256": _sha256_file(tmp / EXPORT_TIF),
             "values_sha256": values_sha256(output),
             "pipeline_sha256": hashlib.sha256(pipeline_text.encode()).hexdigest(),
             "sources_sha256": hashlib.sha256(sources_text.encode()).hexdigest() if sources_text else None,
@@ -304,6 +351,47 @@ def build_cube(cid: str, pipeline_text: str, sources_text: str | None) -> dict:
         raise
 
 
+def export_input(cid: str, workdir: str) -> tuple[str, dict]:
+    """
+    The cube as a GeoTIFF in the layout ``disscube export`` writes (striped,
+    DEFLATE), for a registered pipeline step.
+
+    A step that copies its input's profile (as Open LUCC's complete_input.py
+    does) writes a different file from a COG than from DisSCube's own
+    export, with the same values. Reading ``export.tif`` keeps the step's
+    output byte-for-byte the one a client gets locally from the same
+    recipe. A cube built before export.tif was kept gets one rewritten from
+    cube.tif with DisSCube's options (values, names and tags unchanged).
+    """
+    import rasterio
+
+    folder = cube_dir(cid)
+    manifest = read_manifest(cid)
+    info = {"id": cid, "cube_sha256": manifest["cube_sha256"], "values_sha256": manifest.get("values_sha256"),
+            "variables": manifest["variables"], "disscube": manifest.get("disscube"), "name": manifest.get("name")}
+    export = folder / EXPORT_TIF
+    if export.exists():
+        info["export_sha256"] = manifest.get("export_sha256") or _sha256_file(export)
+        info["layout"] = "export.tif"
+        return str(export), info
+
+    Path(workdir).mkdir(parents=True, exist_ok=True)
+    out = Path(workdir) / f"export_{cid[:12]}.tif"
+    with rasterio.open(folder / CUBE_TIF) as src:
+        profile = {"driver": "GTiff", "height": src.height, "width": src.width, "count": src.count,
+                   "dtype": src.dtypes[0], "crs": src.crs, "transform": src.transform, "nodata": src.nodata,
+                   "compress": "deflate"}
+        with rasterio.open(out, "w", **profile) as dst:
+            dst.update_tags(**src.tags())
+            for i in range(1, src.count + 1):
+                dst.write(src.read(i), i)
+                dst.set_band_description(i, src.descriptions[i - 1])
+                dst.update_tags(i, **src.tags(i))
+    info["export_sha256"] = _sha256_file(out)
+    info["layout"] = "rewritten from cube.tif"
+    return str(out), info
+
+
 def delete_cube(cid: str) -> bool:
     target = cube_dir(cid)
     if not target.exists():
@@ -324,14 +412,22 @@ def resolve_cube_input(uri: str, workdir: str) -> tuple[str, dict]:
     import rasterio
 
     cid, names = parse_cube_uri(uri)
+    _, _, expected = parse_cube_ref(uri)
     folder = cube_dir(cid)
     tif = folder / CUBE_TIF
     if not tif.exists():
         raise FileNotFoundError(f"cube {cid[:12]} is not built on this server")
     manifest = read_manifest(cid)
+    if expected and manifest.get("values_sha256") != expected:
+        raise ValueError(
+            f"cube {cid[:12]}: its content (values_sha256 {str(manifest.get('values_sha256'))[:12]}) "
+            f"is not the one the job expects ({expected[:12]})"
+        )
     info = {"id": cid, "cube_sha256": manifest["cube_sha256"], "values_sha256": manifest.get("values_sha256"),
             "variables": names or manifest["variables"],
             "disscube": manifest.get("disscube"), "name": manifest.get("name")}
+    if expected:
+        info["values_sha256_expected"] = expected
     if not names:
         return str(tif), info
 
