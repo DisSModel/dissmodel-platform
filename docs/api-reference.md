@@ -143,6 +143,10 @@ The cube with `status` (`pending`, `building`, `ready`, `failed`, `deleting`), `
 
 Queues the removal of the cube's files and record. 409 while `pending` or `building`.
 
+### STAC: `GET /stac`, `/stac/collections/cubes`, `/stac/collections/cubes/items`, `/stac/collections/cubes/items/{id}`
+
+Read-only STAC 1.1.0 catalog of the `ready` cubes: Catalog, Collection, FeatureCollection and Item. Item links to the GeoTIFF and the manifest are presigned for one hour. 404 for a cube that is not ready. See [Cubes](cubes.md#stac).
+
 Jobs read a cube with `input_dataset = "cube://<id>"` (or `?vars=a,b`): `POST /submit_job` and `/submit_job_inline` answer 409 while the cube is not `ready` and 400 for a malformed URI or an unknown variable.
 
 ## Service

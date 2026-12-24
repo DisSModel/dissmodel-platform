@@ -188,7 +188,8 @@ def normalize_raster_input(record, workdir: str) -> dict | None:
     copy = Path(workdir) / ("named__" + posixpath.basename(uri))
     if copy != local:
         shutil.copyfile(local, copy)
-    with rasterio.open(copy, "r+") as ds:
+    # The copy is ours: updating its tags may break a COG layout, which is fine.
+    with rasterio.open(copy, "r+", IGNORE_COG_LAYOUT_BREAK="YES") as ds:
         for i, name in enumerate(names, start=1):
             ds.update_tags(i, name=name)
             if not ds.descriptions[i - 1]:

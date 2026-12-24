@@ -21,10 +21,11 @@ from dissmodel.executor.schemas import (
     JobRequest,
     JobResponse,
 )
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel
+from stac import catalog, collection, item, item_collection, stac_ready
 from worker.api_registry import list_models, load_model_spec, sync_configs
 from worker.cubes import (
     CUBE_KEY_PREFIX,
@@ -299,8 +300,7 @@ async def create_cube(req: CubeRequest, rebuild: bool = False):
 @app.get("/cubes", dependencies=AUTH)
 async def list_cubes():
     """Every cube the platform knows, newest first."""
-    cubes = [json.loads(str(v)) for k in redis_client.scan_iter(match=f"{CUBE_KEY_PREFIX}*")
-             if (v := redis_client.get(k))]
+    cubes = _cube_states()
     cubes.sort(key=lambda c: c.get("created_at") or "", reverse=True)
     return {"cubes": [_cube_summary(c) for c in cubes]}
 
@@ -323,6 +323,57 @@ async def remove_cube(cid: str):
     redis_client.set(f"{CUBE_KEY_PREFIX}{cid}", json.dumps(state))
     redis_client.lpush(CUBE_QUEUE, f"delete:{cid}")
     return {"message": "Cube deletion queued", "id": cid}
+
+
+# ── STAC ──────────────────────────────────────────────────────────────────────
+# The ready cubes as a read-only STAC catalog; see services/api/stac.py and
+# docs/cubes.md. Same API key as the rest of the API.
+
+GEOJSON = "application/geo+json"
+
+
+def _base(request: Request) -> str:
+    return str(request.base_url).rstrip("/")
+
+
+def _sign(uri: str) -> str | None:
+    bucket, _, key = uri.removeprefix("s3://").partition("/")
+    if bucket not in DOWNLOAD_BUCKETS or not key:
+        return None
+    return _presign_url(bucket, key, 3600)
+
+
+def _cube_states() -> list[dict]:
+    return [json.loads(str(v)) for k in redis_client.scan_iter(match=f"{CUBE_KEY_PREFIX}*")
+            if (v := redis_client.get(k))]
+
+
+@app.get("/stac", dependencies=AUTH)
+async def stac_catalog(request: Request):
+    """STAC root catalog of the platform."""
+    return catalog(_base(request))
+
+
+@app.get("/stac/collections/cubes", dependencies=AUTH)
+async def stac_collection(request: Request):
+    """The collection of ready cubes."""
+    return collection(_base(request), _cube_states())
+
+
+@app.get("/stac/collections/cubes/items", dependencies=AUTH)
+async def stac_items(request: Request):
+    """Every ready cube as a STAC Item."""
+    body = item_collection(_base(request), _cube_states(), _sign)
+    return JSONResponse(body, media_type=GEOJSON)
+
+
+@app.get("/stac/collections/cubes/items/{cid}", dependencies=AUTH)
+async def stac_item(cid: str, request: Request):
+    """One ready cube as a STAC Item."""
+    state = _load_cube(cid)
+    if not stac_ready(state):
+        raise HTTPException(status_code=404, detail=f"Cube {cid[:12]} is not ready")
+    return JSONResponse(item(_base(request), state, _sign), media_type=GEOJSON)
 
 
 # ── Job status ────────────────────────────────────────────────────────────────

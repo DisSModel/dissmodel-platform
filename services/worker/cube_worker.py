@@ -111,6 +111,9 @@ def process(item: str) -> None:
         values_sha256 = manifest["values_sha256"],
         disscube    = manifest["disscube"],
         grid        = manifest["grid"],
+        bands       = manifest["bands"],
+        bbox_wgs84  = manifest["bbox_wgs84"],
+        built_at    = manifest["built_at"],
     )
     save(state)
     logger.info(f"[{WORKER_ID}] Cube {cid[:12]} ready: {len(manifest['variables'])} variables")

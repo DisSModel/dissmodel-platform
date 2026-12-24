@@ -22,6 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `metrics["cube"]`.
 - Pipeline files sent to the API: downloaded sources must declare `sha256`;
   server files only under `DISSMODEL_CUBE_FILE_ROOTS`.
+- Cubes are saved as Cloud Optimized GeoTIFFs; `values_sha256` identifies their
+  content (the file's checksum changes with each export).
+- Read-only STAC 1.1.0 catalog of the ready cubes: `GET /stac`,
+  `/stac/collections/cubes` and its items, with the projection, file and
+  processing extensions, band names, presigned links to the GeoTIFF and the
+  manifest, and a `derived_from` link to every downloaded source.
+- `examples/open_lucc_with_cube.py` and the report of one Open LUCC run at
+  10.56 km from cube to map, with the article's checksums.
 - Docs: new page *Cubes*; API reference, architecture, data and deployment.
 
 

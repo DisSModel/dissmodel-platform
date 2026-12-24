@@ -23,7 +23,7 @@ The **cube worker** (`python -m worker.cube_worker`, the `cube-worker` service) 
 
 | File | Content |
 |---|---|
-| `cube.tif` | every derived variable, one named band each |
+| `cube.tif` | every derived variable, one named band each, as a Cloud Optimized GeoTIFF (COG) |
 | `workspace/` | DisSCube's catalog and store, and `run.json` |
 | `manifest.json` | id, checksums, variables, grid, DisSCube version, `run.json` |
 
@@ -44,6 +44,27 @@ A pipeline sent to the API runs on the server, so:
 - `type = "file"` with `url`: downloaded into DisSCube's cache; it must declare `sha256` (DisSCube checks the download against it), and its `path` must stay inside the cache.
 - `type = "file"` without `url`: a file of the server, with an absolute path under `DISSMODEL_CUBE_FILE_ROOTS` (default `/data/inputs`).
 - Other source types (BDC, MapBiomas, PRODES, OSM, DEM...) go to the services DisSCube itself knows.
+
+## STAC
+
+The ready cubes are also a read-only [STAC](https://stacspec.org) catalog (STAC 1.1.0), with the same API key:
+
+| Path | STAC object |
+|---|---|
+| `GET /stac` | Catalog |
+| `GET /stac/collections/cubes` | Collection: every ready cube, with the bounding box of all of them |
+| `GET /stac/collections/cubes/items` | FeatureCollection of the Items |
+| `GET /stac/collections/cubes/items/{id}` | Item of one cube |
+
+Each Item has:
+
+- the cube's footprint in WGS84 (`bbox`, `geometry`), its grid in its own projection (`proj:code`, `proj:shape`, `proj:transform`, `proj:bbox`, projection extension);
+- the asset `data`: `cube.tif`, with a link to MinIO valid for an hour from the request, its bands by name, data type and nodata (STAC 1.1 `bands`), its SHA-256 as `file:checksum` (file extension) and its `s3://` address as `alternate`;
+- the asset `manifest`: `manifest.json`, with DisSCube's `run.json`;
+- `processing:software` (the DisSCube version), `dissmodel:uri` (`cube://<id>`, for `input_dataset`) and `dissmodel:values_sha256`;
+- a `derived_from` link to every source the pipeline files download, with its declared SHA-256, and a `describedby` link to `GET /cubes/{id}`, which has the pipeline files themselves.
+
+`datetime` is when the cube was built: a DisSCube cube has no time of its own. A STAC client such as QGIS (Data Source Manager, STAC) or `pystac-client` opens `https://<server>/dissmodel/api/stac` with the header `X-API-Key`, lists the cubes and opens the GeoTIFF through its link. The Items validate against the STAC 1.1.0 Item schema.
 
 ## Removing a cube
 

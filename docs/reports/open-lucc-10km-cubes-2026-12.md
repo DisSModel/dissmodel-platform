@@ -27,9 +27,9 @@ Iterations per year, the same as reported: 0, 484, 626, 733, 828, 891, 909, 930,
 - The cube: id (SHA-256 of the two files), `cube_sha256` of the GeoTIFF, `values_sha256` of its content, the DisSCube version and DisSCube's `run.json` (sources, downloads, derivations) in `manifest.json`, under `s3://dissmodel-outputs/cubes/<id>/`.
 - The model run: the input raster and the demand table with their URIs and SHA-256 (`source.checksum`, `metrics.aux_inputs`), the parameters, the versions of every package, the output and its QGIS copy.
 
-## Three builds of the same cube
+## Four builds of the same cube
 
-The cube was built three times: by the workflow on the command line (`make grid-10k`), by the platform on 23/12 (sources already in the cache), and in this run (sources downloaded again). The three GeoTIFFs have different file checksums, because DisSCube writes the export time in the file, and the same `values_sha256` (`cb3865c3…`): the same band names, grid and pixel values.
+The cube was built four times: by the workflow on the command line (`make grid-10k`), by the platform on 23/12 (sources already in the cache), in this run (sources downloaded again), and once more after the cubes became Cloud Optimized GeoTIFFs (for the STAC catalog). The four GeoTIFFs have different file checksums, because DisSCube writes the export time in the file and the last one is a COG, and the same `values_sha256` (`e7025a9a…`): the same grid, band names and pixel values.
 
 ## What did not run on the platform
 
@@ -43,7 +43,7 @@ Steps 1, 4 and 5 are the workflow's own scripts and ran on the computer. Step 4 
 | `pipeline/grid/sources.toml` | `d0d892596de4ed0d7e779ba101897c20efe6a7ef25245c88acb92d8224a6af2c` |
 | cube id | `a2d83dbb89fc96040a372b62f47fe4afebd9bb43e05912aa2e094161e01f2c42` |
 | cube GeoTIFF (this build) | `2c8e696c9b1863c1db7a26701a0fc76c082605f09e6c60b452ed99834e768f21` |
-| cube content (`values_sha256`) | `cb3865c3dd71cb2637a121fe5e498b9fdc948fdeb12e107cc9eef9803ca725be` |
+| cube content (`values_sha256`) | `e7025a9a7f585280a80a2c57b54f85382f449b2edd76e6d362c9bcde970a4356` |
 | input `br_10km.tif` | `6cf3e5224c1849f31f069a535e659417817e73e9390dd8b7aca36bc424aa0ab0` |
 | `demand_br_10km.csv` | `cc1ecdcc2c98231697d801ffcf46de9e7964e8600bca3a27424f1bc11e630cf5` |
 | output map | `f060cc08686e5cb7c2f265205d8e2f629aee8f9f6a9b8a06073ead3e3a926224` |

@@ -77,7 +77,7 @@ def test_build_once_and_read_by_reference(cubes_env, tmp_path):
     assert record.metrics["bands_seen"] == ["elev_mean", "forest_pct"]
     assert record.source.uri == f"cube://{cid}"
     assert record.source.type == "cube"
-    assert record.source.checksum == state["cube_sha256"]
+    assert record.source.checksum == again["cube_sha256"]   # the file of the latest build
     assert record.metrics["cube"]["id"] == cid
 
     # A subset, renamed for the model with band_map

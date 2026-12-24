@@ -16,7 +16,8 @@ twice. A built cube lives in ``DISSMODEL_CUBES_ROOT/<id>/`` (a volume
 shared by the cube worker, read-write, and the model workers, read-only):
 
     workspace/      DisSCube's catalog.db, store/ and run.json
-    cube.tif        every derived variable, as `disscube export` writes it
+    cube.tif        every derived variable, as `disscube export` writes it,
+                    saved as a Cloud Optimized GeoTIFF
     manifest.json   id, checksums, variables, DisSCube version, run.json
 
 The state of each cube (``pending``, ``building``, ``ready``, ``failed``)
@@ -172,22 +173,66 @@ def _sha256_file(path: Path) -> str:
 
 def values_sha256(path: Path) -> str:
     """
-    SHA-256 of the cube's content: band names, grid and pixel values. The
-    file's own checksum changes at every export (DisSCube writes the time
-    in the GeoTIFF), so two builds of the same cube differ by file but
+    SHA-256 of the cube's content: grid and, band by band in order of name,
+    the name and the pixel values. The file's own checksum changes at every
+    export (DisSCube writes the time in the GeoTIFF, and the order of the
+    bands may change), so two builds of the same cube differ by file but
     not by content.
     """
+    import numpy as np
     import rasterio
 
     h = hashlib.sha256()
     with rasterio.open(path) as ds:
-        h.update(json.dumps([list(ds.descriptions), str(ds.crs), list(ds.transform)[:6],
-                             ds.width, ds.height]).encode())
-        for i in range(1, ds.count + 1):
+        h.update(json.dumps([str(ds.crs), list(ds.transform)[:6], ds.width, ds.height]).encode())
+        names = [d or f"band_{i}" for i, d in enumerate(ds.descriptions, start=1)]
+        for name, i in sorted(zip(names, range(1, ds.count + 1))):
             band = ds.read(i)
-            h.update(str(band.dtype).encode())
+            if band.dtype.kind == "f":
+                # One NaN and one zero: NaN payloads and -0.0 may vary between builds.
+                band = np.where(np.isnan(band), np.nan, band) + 0.0
+            h.update(name.encode() + b"\0" + str(band.dtype).encode())
             h.update(band.tobytes())
     return h.hexdigest()
+
+
+def to_cog(path: Path) -> None:
+    """Rewrite the GeoTIFF as a Cloud Optimized GeoTIFF (same values, names and tags)."""
+    import rasterio.shutil
+
+    tmp = path.with_suffix(".cog.tif")
+    rasterio.shutil.copy(path, tmp, driver="COG", COMPRESS="DEFLATE")
+    tmp.replace(path)
+
+
+def describe(path: Path) -> dict:
+    """Grid, bands and WGS84 bounds of the cube, for the record and the STAC item."""
+    import rasterio
+    from rasterio.warp import transform_bounds
+
+    with rasterio.open(path) as ds:
+        bands = []
+        for i in range(1, ds.count + 1):
+            tags = ds.tags(i)
+            bands.append({
+                "name":      ds.descriptions[i - 1] or f"band_{i}",
+                "data_type": ds.dtypes[i - 1],
+                "nodata":    None if ds.nodata is None else str(ds.nodata),
+                "source":    tags.get("SOURCE_ID"),
+                "content_hash": tags.get("CONTENT_HASH"),
+            })
+        crs = ds.crs
+        grid = {
+            "crs":       str(crs),
+            "epsg":      crs.to_epsg() if crs else None,
+            "wkt2":      crs.to_wkt() if crs else None,
+            "width":     ds.width,
+            "height":    ds.height,
+            "transform": list(ds.transform)[:6],
+            "bounds":    list(ds.bounds),
+        }
+        bbox = list(transform_bounds(crs, "EPSG:4326", *ds.bounds, densify_pts=21)) if crs else None
+        return {"grid": grid, "bands": bands, "bbox_wgs84": bbox, "tags": ds.tags()}
 
 
 def run_pipeline(pipeline_text: str, sources_text: str | None, workdir: Path) -> tuple[Path, Path]:
@@ -223,8 +268,6 @@ def build_cube(cid: str, pipeline_text: str, sources_text: str | None) -> dict:
     """
     from importlib.metadata import version
 
-    import rasterio
-
     if cube_id(pipeline_text, sources_text) != cid:
         raise ValueError("the pipeline files do not match the cube id")
     target = cube_dir(cid)
@@ -232,10 +275,9 @@ def build_cube(cid: str, pipeline_text: str, sources_text: str | None) -> dict:
     tmp = Path(tempfile.mkdtemp(prefix=f".{cid[:12]}-", dir=target.parent))
     try:
         output, run_json = run_pipeline(pipeline_text, sources_text, tmp)
-        with rasterio.open(output) as ds:
-            variables = [d or f"band_{i}" for i, d in enumerate(ds.descriptions, start=1)]
-            grid = {"crs": str(ds.crs), "width": ds.width, "height": ds.height,
-                    "transform": list(ds.transform)[:6]}
+        to_cog(output)
+        info = describe(output)
+        variables = [b["name"] for b in info["bands"]]
         manifest = {
             "id": cid,
             "name": tomllib.loads(pipeline_text).get("name"),
@@ -244,7 +286,10 @@ def build_cube(cid: str, pipeline_text: str, sources_text: str | None) -> dict:
             "pipeline_sha256": hashlib.sha256(pipeline_text.encode()).hexdigest(),
             "sources_sha256": hashlib.sha256(sources_text.encode()).hexdigest() if sources_text else None,
             "variables": variables,
-            "grid": grid,
+            "grid": info["grid"],
+            "bands": info["bands"],
+            "bbox_wgs84": info["bbox_wgs84"],
+            "tags": info["tags"],
             "disscube": version("disscube"),
             "built_at": datetime.now(UTC).isoformat(),
             "run": json.loads(run_json.read_text(encoding="utf-8")) if run_json.exists() else None,
