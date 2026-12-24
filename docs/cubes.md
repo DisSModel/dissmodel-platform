@@ -34,6 +34,8 @@ The **cube worker** (`python -m worker.cube_worker`, the `cube-worker` service) 
 
 It is built in a temporary folder and moved into place at the end, so a model job never reads half a cube. A failed build keeps `status = "failed"` and the `error`; `POST /cubes?rebuild=true` with the same files tries again.
 
+**A build that nobody finishes.** A cube worker keeps a heartbeat in Redis (`cube-worker:alive:<id>`, 60 s, refreshed every 15 s, also during a long build). Its id is the container's host name, so `docker compose up --build` gives the new container another id. At start and every minute, a cube worker takes back what workers without a heartbeat left: the items of their processing lists go back to the queue, and a cube they left `building` goes back to `pending`, with the half-built folder removed and a note in `error`. `GET /cubes/{id}` shows `"stale": true` for such a cube until then. The sources already downloaded stay in DisSCube's cache, so the new build downloads only what was missing.
+
 ## Reading a cube in a model job
 
 `input_dataset = "cube://<id>"`, or `"cube://<name>"` for an official cube, in `/submit_job` or `/submit_job_inline`; `?values_sha256=<hex>` makes the API refuse a cube whose content is another (an official cube brings the value of its recipe). The API refuses the job (409) until the cube is `ready`, and (400) if `vars` names a variable the cube does not have. The model worker reads `cube.tif` from the volume (mounted read-only), or copies the requested bands in order. Band names reach the executor as for any GeoTIFF, so `band_map` renames them for the model (see Variable mapping in [Executors](executors.md)).
@@ -71,7 +73,7 @@ Each Item has:
 
 ## Removing a cube
 
-`DELETE /cubes/{id}` queues the removal of the files and of the record (409 while it is building). Records of model runs that read it keep its id and checksum; a reproduction then fails until the same files are sent again with `POST /cubes`, which builds it under the same id.
+`DELETE /cubes/{id}` queues the removal of the files and of the record (409 while it is pending or building, unless the worker building it is gone). The downloaded sources in DisSCube's cache (`_cache/` in the volume) stay. Records of model runs that read it keep its id and checksum; a reproduction then fails until the same files are sent again with `POST /cubes`, which builds it under the same id.
 
 ## The `disscube_pipeline` executor
 

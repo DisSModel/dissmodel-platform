@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Downloads of cube sources
 
+- **A cube left `building`.** `up --build` recreated the cube worker during a build; the new container has another id (its host name), so nobody finished the cube, `rebuild=true` returned it unchanged and `DELETE` answered 409. Each cube worker now keeps a heartbeat key (`cube-worker:alive:<id>`, 60 s). At start and every minute it takes back what workers without a heartbeat left: their processing lists, and their `building` cubes (back to `pending`, half-built folder removed). `rebuild=true` and `DELETE /cubes/<id>` accept such a cube, `GET /cubes/<id>` shows `stale`, and a second queue item of a cube already built or being built is skipped. The downloaded sources stay.
 - **`Read timed out. (read timeout=30)`** building `br_10km` (settlements, from Zenodo). The 30 s is pooch's default: DisSCube 0.6.1 calls `pooch.retrieve` with no timeout and no `retry_if_failed`. New `worker/downloads.py`, used by the cube worker and the `disscube_pipeline` executor, with no change to DisSCube: pooch waits `DISSMODEL_FETCH_TIMEOUT` seconds (300) while a cube is built, and `disscube fetch` runs again after a network error (timeout, reset, 429, 5xx), up to `DISSMODEL_FETCH_RETRIES` new tries (4), waiting `DISSMODEL_FETCH_RETRY_WAIT` seconds (30) and twice as long each time. A file with another SHA-256 is not tried again.
 
 ### Running on a server (fixes found deploying on 24 Dec 2026)

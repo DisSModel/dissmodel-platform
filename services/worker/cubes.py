@@ -54,6 +54,9 @@ from worker.downloads import download_timeout, fetch_with_retries
 CUBE_SCHEME = "cube://"
 CUBE_QUEUE = "queue:cubes"
 CUBE_KEY_PREFIX = "cube:"
+CUBE_PROCESSING_PREFIX = "queue:processing:cubes:"
+CUBE_WORKER_ALIVE_PREFIX = "cube-worker:alive:"
+HEARTBEAT_TTL = 60  # seconds a cube worker's heartbeat key lives; refreshed every TTL/4
 CUBE_TIF = "cube.tif"
 EXPORT_TIF = "export.tif"
 MANIFEST = "manifest.json"
@@ -80,6 +83,39 @@ def cube_dir(cid: str) -> Path:
     if len(cid) != 64 or any(c not in "0123456789abcdef" for c in cid):
         raise ValueError(f"invalid cube id: {cid!r}")
     return cubes_root() / cid
+
+
+def worker_alive(redis_client, worker_id: str | None) -> bool:
+    """True while the cube worker ``worker_id`` refreshes its heartbeat key."""
+    return bool(worker_id) and bool(redis_client.exists(f"{CUBE_WORKER_ALIVE_PREFIX}{worker_id}"))
+
+
+def is_stale(redis_client, state: dict) -> bool:
+    """
+    A cube left ``building`` by a cube worker that is no longer running:
+    its container was recreated (``up --build``), killed or ran out of
+    memory, so nobody will finish it. The cube worker puts such a cube
+    back in the queue by itself; the API also lets an admin rebuild or
+    delete it.
+    """
+    return state.get("status") == "building" and not worker_alive(redis_client, state.get("worker"))
+
+
+def forget_dead_item(redis_client, state: dict, op: str = "build") -> None:
+    """Remove ``op:<id>`` from the processing list of the dead worker of a stale cube."""
+    if state.get("worker"):
+        redis_client.lrem(f"{CUBE_PROCESSING_PREFIX}{state['worker']}", 0, f"{op}:{state['id']}")
+
+
+def remove_partial_builds(cid: str) -> int:
+    """Delete the temporary folders of builds of ``cid`` that never finished; return how many."""
+    removed = 0
+    root = cubes_root()
+    if root.is_dir():
+        for folder in root.glob(f".{cid[:12]}-*"):
+            shutil.rmtree(folder, ignore_errors=True)
+            removed += 1
+    return removed
 
 
 def is_cube_uri(uri: str | None) -> bool:
@@ -399,7 +435,12 @@ def export_input(cid: str, workdir: str) -> tuple[str, dict]:
 
 
 def delete_cube(cid: str) -> bool:
+    """
+    Delete a cube's folder, and what interrupted builds left beside it.
+    The downloaded sources (DisSCube's cache, ``_cache/``) stay.
+    """
     target = cube_dir(cid)
+    remove_partial_builds(cid)
     if not target.exists():
         return False
     shutil.rmtree(target)

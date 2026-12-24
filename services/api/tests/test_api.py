@@ -377,3 +377,45 @@ def test_stac_catalog_of_cubes(api):
                     "file:checksum": "1220" + "d" * 64}]
     assert client.get("/stac/collections/cubes/items/" + "e" * 64).status_code == 404
     assert client.get("/stac", headers={"X-API-Key": "wrong"}).status_code == 403
+
+
+def test_cube_left_building_by_a_gone_worker(api):
+    import json
+
+    client, redis, _ = api
+    cube = client.post("/cubes", json={"pipeline_toml": CUBE_TOML}, headers=AS_ADMIN).json()
+    cid = cube["id"]
+    redis.delete("queue:cubes")
+    state = json.loads(redis.get(f"cube:{cid}"))
+    state.update(status="building", worker="12f326a1c7ad")
+    redis.set(f"cube:{cid}", json.dumps(state))
+    redis.rpush("queue:processing:cubes:12f326a1c7ad", f"build:{cid}")
+
+    # While its worker runs: neither rebuilt nor deleted
+    redis.set("cube-worker:alive:12f326a1c7ad", "now", ex=60)
+    assert "stale" not in client.get(f"/cubes/{cid}").json()
+    assert client.post("/cubes?rebuild=true", json={"pipeline_toml": CUBE_TOML},
+                       headers=AS_ADMIN).json()["status"] == "building"
+    assert client.delete(f"/cubes/{cid}", headers=AS_ADMIN).status_code == 409
+
+    # Its worker is gone (container recreated): stale, and rebuild takes it
+    redis.delete("cube-worker:alive:12f326a1c7ad")
+    assert client.get(f"/cubes/{cid}").json()["stale"] is True
+    assert client.post("/cubes", json={"pipeline_toml": CUBE_TOML},
+                       headers=AS_ADMIN).json()["status"] == "building"   # no rebuild: unchanged
+    r = client.post("/cubes?rebuild=true", json={"pipeline_toml": CUBE_TOML}, headers=AS_ADMIN)
+    assert r.json()["status"] == "pending"
+    assert redis.lrange("queue:cubes", 0, -1) == [f"build:{cid}"]
+    assert not redis.exists("queue:processing:cubes:12f326a1c7ad")
+
+
+def test_stale_cube_can_be_deleted(api):
+    import json
+
+    client, redis, _ = api
+    cid = client.post("/cubes", json={"pipeline_toml": CUBE_TOML}, headers=AS_ADMIN).json()["id"]
+    state = json.loads(redis.get(f"cube:{cid}"))
+    state.update(status="building", worker="gone")
+    redis.set(f"cube:{cid}", json.dumps(state))
+    assert client.delete(f"/cubes/{cid}", headers=AS_ADMIN).status_code == 200
+    assert redis.lrange("queue:cubes", 0, 0) == [f"delete:{cid}"]

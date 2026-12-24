@@ -39,8 +39,10 @@ from worker.cubes import (
     CUBE_QUEUE,
     check_pipeline,
     cube_id,
+    forget_dead_item,
     is_cube_id,
     is_cube_uri,
+    is_stale,
     make_cube_uri,
     parse_cube_ref,
 )
@@ -304,6 +306,8 @@ def _cube_summary(state: dict, official: dict[str, str] | None = None) -> dict:
     names = official if official is not None else _official_by_id()
     out["official"] = names.get(state["id"])
     out["expected_values_sha256"] = state.get("expected_values_sha256")
+    if is_stale(redis_client, state):
+        out["stale"] = True  # its worker is gone: the cube worker queues it again within a minute
     return out
 
 
@@ -389,8 +393,11 @@ def _queue_cube(pipeline_toml: str, sources_toml: str | None, rebuild: bool) -> 
     raw = redis_client.get(f"{CUBE_KEY_PREFIX}{cid}")
     if raw:
         state = json.loads(str(raw))
-        if state.get("status") != "failed" or not rebuild:
+        stale = is_stale(redis_client, state)
+        if not rebuild or not (state.get("status") == "failed" or stale):
             return _cube_summary(state, official)
+        if stale:
+            forget_dead_item(redis_client, state)
     state = {
         "id": cid,
         "name": tomllib.loads(pipeline_toml).get("name"),
@@ -406,7 +413,8 @@ def _queue_cube(pipeline_toml: str, sources_toml: str | None, rebuild: bool) -> 
         state["official"] = recipe["name"]
         state["expected_values_sha256"] = recipe.get("values_sha256")
     redis_client.set(f"{CUBE_KEY_PREFIX}{cid}", json.dumps(state))
-    redis_client.lpush(CUBE_QUEUE, f"build:{cid}")
+    if redis_client.lpos(CUBE_QUEUE, f"build:{cid}") is None:
+        redis_client.lpush(CUBE_QUEUE, f"build:{cid}")
     logger.info(f"Queued cube {cid[:12]}")
     return _cube_summary(state, official)
 
@@ -417,7 +425,8 @@ async def create_cube(req: CubeRequest, rebuild: bool = False):
     Build a cube from a DisSCube pipeline file (and its sources file), or
     return the one already built from the same files. The id is the SHA-256
     of the files; read it in a job as ``cube://<id>``. ``rebuild=true``
-    builds a failed cube again. Admin keys only.
+    builds again a failed cube, or one left ``building`` by a cube worker
+    that is gone (``stale`` in the answer). Admin keys only.
     """
     return _queue_cube(req.pipeline_toml, req.sources_toml, rebuild)
 
@@ -481,10 +490,17 @@ async def get_cube(cid: str):
 
 @app.delete("/cubes/{cid}", dependencies=ADMIN)
 async def remove_cube(cid: str):
-    """Delete a cube's files and record (done by the cube worker). Not while it is building."""
+    """
+    Delete a cube's files and record (done by the cube worker). Not while
+    it is pending or building, unless the worker that was building it is
+    gone. The downloaded sources (DisSCube's cache) stay.
+    """
     state = _load_cube(cid)
-    if state.get("status") in ("pending", "building"):
+    stale = is_stale(redis_client, state)
+    if state.get("status") in ("pending", "building") and not stale:
         raise HTTPException(status_code=409, detail=f"Cube {cid[:12]} is {state['status']}")
+    if stale:
+        forget_dead_item(redis_client, state)
     state["status"] = "deleting"
     redis_client.set(f"{CUBE_KEY_PREFIX}{cid}", json.dumps(state))
     redis_client.lpush(CUBE_QUEUE, f"delete:{cid}")

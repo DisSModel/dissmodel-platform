@@ -128,6 +128,8 @@ docker compose up -d
 
 **A cube fails with `Read timed out. (read timeout=30)`.** DisSCube 0.6.1 downloads its sources with pooch and passes no timeout, so pooch waited 30 s for Zenodo and gave up at once. The platform now gives pooch `DISSMODEL_FETCH_TIMEOUT` seconds (300) and runs `disscube fetch` again after a network error, up to `DISSMODEL_FETCH_RETRIES` new tries (4) with waits of 30, 60, 120 and 240 s; the `cube-worker` log shows each try. A source already downloaded is kept (pooch keeps a file only once its SHA-256 matches), so a new try downloads only what is missing. A file with another SHA-256 fails at once. A failed official cube is not built again by itself: `POST /cubes/official/<name>?rebuild=true` with an admin key.
 
+**A cube stays `building` after `up --build`.** The cube worker's container was recreated during the build; the new one has another id. Since this version it takes the cube back by itself within a minute of starting (the old worker has no heartbeat), and `POST /cubes/official/<name>?rebuild=true` or `DELETE /cubes/<id>` also accept it. With an older version: `docker compose -f docker-compose.prod.yml exec redis redis-cli del cube:<id>`, and the cube worker queues an official cube again at its next look at the registry (`DISSMODEL_OFFICIAL_SYNC_INTERVAL`, 300 s). The downloaded sources stay.
+
 **`GET /models` returns an empty list.** `CONFIGS_REPO` is empty, or the clone failed: `docker compose logs configs-sync`.
 
 **A job stays `pending`.** No worker is consuming the queue: `docker compose ps worker` and `docker compose logs worker`.
