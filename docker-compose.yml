@@ -107,6 +107,7 @@ services:
       - ./data/outputs:/data/outputs
       - configs-data:/configs:ro        # <- era ./configs:/configs:ro
       - ./services/worker:/app/worker
+      - cubes-data:/data/cubes:ro
     environment:
       - REDIS_HOST=${REDIS_HOST:-redis}
       - REDIS_PORT=${REDIS_PORT:-6379}
@@ -135,6 +136,35 @@ services:
           cpus: '1'
           memory: 2G
 
+
+  # ── Cube worker: builds DisSCube cubes (POST /cubes) into cubes-data ──────
+  # Model jobs read them with input_dataset = "cube://<id>".
+  cube-worker:
+    build:
+      context: ./services/worker
+      dockerfile: Dockerfile
+    command: ["python", "-m", "worker.cube_worker"]
+    restart: unless-stopped
+    volumes:
+      - ./data/inputs:/data/inputs:ro
+      - cubes-data:/data/cubes
+      - ./services/worker:/app/worker
+    environment:
+      - REDIS_HOST=${REDIS_HOST:-redis}
+      - REDIS_PORT=${REDIS_PORT:-6379}
+      - DISSMODEL_LOG_LEVEL=${DISSMODEL_LOG_LEVEL:-INFO}
+      - DISSMODEL_CUBES_ROOT=/data/cubes
+      - DISSCUBE_CACHE_DIR=/data/cubes/_cache
+      - MINIO_ENDPOINT=${MINIO_ENDPOINT:-minio:9000}
+      - MINIO_ACCESS_KEY=${MINIO_ROOT_USER:-inpe_admin}
+      - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD:-inpe_secret_2024}
+    env_file:
+      - .env
+    networks:
+      - dissmodel-net
+    depends_on:
+      - redis
+      - minio
   minio:
     image: minio/minio:RELEASE.2024-01-01T16-36-33Z
     container_name: dissmodel-minio
@@ -189,3 +219,5 @@ volumes:
     name: dissmodel-redis-data
   configs-data:                         
     name: dissmodel-configs-data
+  cubes-data:
+    name: dissmodel-cubes-data

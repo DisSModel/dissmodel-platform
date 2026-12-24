@@ -1,0 +1,104 @@
+{
+  "grid": "br_10km",
+  "steps": {
+    "render": {
+      "pipeline": "br_10km.toml",
+      "pipeline_sha256": "e0d8d9ec1ccab6251f2f8e4cbfd1a51139fbb29c5448ccdad126b84ed163054b",
+      "sources_sha256": "d0d892596de4ed0d7e779ba101897c20efe6a7ef25245c88acb92d8224a6af2c",
+      "seconds": 0.0
+    },
+    "cube": {
+      "id": "a2d83dbb89fc96040a372b62f47fe4afebd9bb43e05912aa2e094161e01f2c42",
+      "uri": "cube://a2d83dbb89fc96040a372b62f47fe4afebd9bb43e05912aa2e094161e01f2c42",
+      "cube_sha256": "2c8e696c9b1863c1db7a26701a0fc76c082605f09e6c60b452ed99834e768f21",
+      "variables": [
+        "forest_vegetation",
+        "country_vegetation",
+        "pasture_management",
+        "agricultural",
+        "mosaic_of_occupations",
+        "forestry",
+        "others",
+        "c_ucspas",
+        "c_nusett",
+        "e_railway",
+        "e_cities",
+        "e_proads",
+        "e_uroads",
+        "e_connport",
+        "mask"
+      ],
+      "disscube": "0.6.1",
+      "s3_uri": "s3://dissmodel-outputs/cubes/a2d83dbb89fc96040a372b62f47fe4afebd9bb43e05912aa2e094161e01f2c42/cube.tif",
+      "built_from": "2026-12-24T00:06:02.316907+00:00",
+      "built_to": "2026-12-24T00:08:56.340363+00:00",
+      "seconds": 175.2
+    },
+    "download": {
+      "file": "raw_br_10km.tif",
+      "sha256": "2c8e696c9b1863c1db7a26701a0fc76c082605f09e6c60b452ed99834e768f21",
+      "seconds": 0.0
+    },
+    "complete": {
+      "file": "br_10km.tif",
+      "sha256": "6cf3e5224c1849f31f069a535e659417817e73e9390dd8b7aca36bc424aa0ab0",
+      "seconds": 0.9
+    },
+    "demand": {
+      "file": "demand_br_10km.csv",
+      "sha256": "cc1ecdcc2c98231697d801ffcf46de9e7964e8600bca3a27424f1bc11e630cf5",
+      "seconds": 0.3
+    },
+    "model": {
+      "experiment_id": "58ace3e85ef4403e93c14177a0e34e46",
+      "input": "s3://dissmodel-inputs/inputs/openlucc/br_10km/br_10km.tif",
+      "input_sha256": "6cf3e5224c1849f31f069a535e659417817e73e9390dd8b7aca36bc424aa0ab0",
+      "parameters": {
+        "demand_csv": "s3://dissmodel-inputs/inputs/openlucc/br_10km/demand_br_10km.csv",
+        "cell_area": 111.5136,
+        "n_steps": 15,
+        "max_difference": 1000.0
+      },
+      "output": "s3://dissmodel-outputs/experiments/58ace3e85ef4403e93c14177a0e34e46/output.tif",
+      "output_sha256": "f060cc08686e5cb7c2f265205d8e2f629aee8f9f6a9b8a06073ead3e3a926224",
+      "versions": {
+        "dissmodel": "0.7.0",
+        "disscube": "0.6.1",
+        "disslucc": "0.6.0",
+        "numpy": "2.5.5",
+        "rasterio": "1.5.2",
+        "shapely": "2.2.0",
+        "pyproj": "3.8.0",
+        "geopandas": "1.2.1",
+        "xarray": "2026.12.0"
+      },
+      "started_at": "2026-12-24T00:08:59.750501+00:00",
+      "finished_at": "2026-12-24T00:50:12.389598+00:00",
+      "seconds": 2475.8
+    }
+  },
+  "reported": {
+    "input_raster_sha256": "6cf3e5224c1849f31f069a535e659417817e73e9390dd8b7aca36bc424aa0ab0",
+    "output_sha256": "f060cc08686e5cb7c2f265205d8e2f629aee8f9f6a9b8a06073ead3e3a926224",
+    "iterations_per_step": [
+      0,
+      484,
+      626,
+      733,
+      828,
+      891,
+      909,
+      930,
+      928,
+      932,
+      1050,
+      1072,
+      1106,
+      1144,
+      1193
+    ]
+  },
+  "same_input": true,
+  "same_output": true,
+  "total_seconds": 2652.3
+}

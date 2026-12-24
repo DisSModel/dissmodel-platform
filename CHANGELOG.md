@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Cubes as a service
+
+- `POST /cubes`, `GET /cubes`, `GET /cubes/{id}`, `DELETE /cubes/{id}`: the
+  platform builds a DisSCube cube from a pipeline file (and a sources file),
+  keeps it, and lists it. The id is the SHA-256 of the files, so the same
+  files are never built twice.
+- New `cube-worker` service (`python -m worker.cube_worker`) with its own
+  queue (`queue:cubes`) and the `cubes-data` volume, mounted read-only in the
+  model workers.
+- Model jobs read a cube by reference: `input_dataset = "cube://<id>"` or
+  `"cube://<id>?vars=a,b"`. The API refuses the job until the cube is ready;
+  the record keeps the `cube://` URI, the cube's checksum and
+  `metrics["cube"]`.
+- Pipeline files sent to the API: downloaded sources must declare `sha256`;
+  server files only under `DISSMODEL_CUBE_FILE_ROOTS`.
+- Cubes are saved as Cloud Optimized GeoTIFFs; `values_sha256` identifies their
+  content (the file's checksum changes with each export).
+- Read-only STAC 1.1.0 catalog of the ready cubes: `GET /stac`,
+  `/stac/collections/cubes` and its items, with the projection, file and
+  processing extensions, band names, presigned links to the GeoTIFF and the
+  manifest, and a `derived_from` link to every downloaded source.
+- `examples/open_lucc_with_cube.py` and the report of one Open LUCC run at
+  10.56 km from cube to map, with the article's checksums.
+- Docs: new page *Cubes*; API reference, architecture, data and deployment.
+
 
 ### Ecosystem (December 2026)
 

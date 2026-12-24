@@ -2,6 +2,7 @@
 """Redis queue consumer: takes experiment ids and runs them."""
 from __future__ import annotations
 
+import json
 import logging
 import os
 import socket
@@ -12,6 +13,7 @@ import redis
 from dissmodel.executor.schemas import ExperimentRecord
 
 from worker.compare import compare_outputs, summary
+from worker.cubes import CUBE_KEY_PREFIX, is_cube_uri, parse_cube_uri
 from worker.runner import (
     REPRODUCES_KEY,
     REPRODUCTION_ATOL_KEY,
@@ -170,6 +172,17 @@ def _cancel_requested(experiment_id: str) -> bool:
     return bool(redis_client.exists(f"{CANCEL_PREFIX}{experiment_id}"))
 
 
+def _cube_problem(uri: str) -> str | None:
+    """Why a cube:// input cannot be read now, or None."""
+    try:
+        cid, _ = parse_cube_uri(uri)
+    except ValueError as exc:
+        return str(exc)
+    raw = redis_client.get(f"{CUBE_KEY_PREFIX}{cid}")
+    status = json.loads(str(raw)).get("status") if raw else "unknown"
+    return None if status == "ready" else f"cube {cid[:12]} is {status}, not ready"
+
+
 def process_job(experiment_id: str) -> None:
     """Run one queued experiment and store the updated record."""
     logger.info(f"[{WORKER_ID}] Processing experiment={experiment_id}")
@@ -184,6 +197,17 @@ def process_job(experiment_id: str) -> None:
     if record.status == "cancelled":
         logger.info(f"[{WORKER_ID}] Skipping cancelled experiment={experiment_id}")
         return
+
+    # A cube read by reference must be built (the API checks it too, but a
+    # cube can be deleted or rebuilt while the job waits in the queue).
+    if is_cube_uri(record.source.uri):
+        problem = _cube_problem(record.source.uri)
+        if problem:
+            record.status = "failed"
+            record.add_log(f"Failed: {problem}")
+            _save_record(record)
+            logger.error(f"[{WORKER_ID}] {experiment_id}: {problem}")
+            return
 
     # Visible to GET /job/{id} while the job runs (it stayed "pending" before).
     record.status = "running"

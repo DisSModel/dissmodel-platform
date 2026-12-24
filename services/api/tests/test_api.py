@@ -282,3 +282,92 @@ def test_cancel_twice_is_400(api):
     exp = _submit(client)
     assert client.delete(f"/job/{exp}").status_code == 200
     assert client.delete(f"/job/{exp}").status_code == 400
+
+
+# ── Cubes ─────────────────────────────────────────────────────────────────────
+
+CUBE_TOML = 'schema = 1\nname = "demo"\n[[source]]\nid = "a"\ntype = "file"\npath = "/data/inputs/a.tif"\n'
+
+
+def test_cube_is_queued_once(api):
+    import json
+
+    client, redis, _ = api
+    r = client.post("/cubes", json={"pipeline_toml": CUBE_TOML})
+    assert r.status_code == 200, r.text
+    cube = r.json()
+    assert cube["status"] == "pending" and cube["uri"] == f"cube://{cube['id']}"
+    assert client.post("/cubes", json={"pipeline_toml": CUBE_TOML}).json()["id"] == cube["id"]
+    assert redis.lrange("queue:cubes", 0, -1) == [f"build:{cube['id']}"]
+    assert [c["id"] for c in client.get("/cubes").json()["cubes"]] == [cube["id"]]
+    assert client.get(f"/cubes/{cube['id']}").json()["pipeline_toml"] == CUBE_TOML
+    assert "pipeline_toml" not in client.get("/cubes").json()["cubes"][0]
+
+    # A job cannot read it until it is ready
+    job = {"model_name": "toy", "input_dataset": cube["uri"]}
+    assert client.post("/submit_job", json=job).status_code == 409
+    assert client.delete(f"/cubes/{cube['id']}").status_code == 409
+    state = json.loads(redis.get(f"cube:{cube['id']}"))
+    state.update(status="ready", variables=["forest"])
+    redis.set(f"cube:{cube['id']}", json.dumps(state))
+    assert client.post("/submit_job", json=job).status_code == 200
+    bad = {"model_name": "toy", "input_dataset": cube["uri"] + "?vars=roads"}
+    assert client.post("/submit_job", json=bad).status_code == 400
+    assert client.delete(f"/cubes/{cube['id']}").status_code == 200
+    assert redis.lrange("queue:cubes", 0, 0) == [f"delete:{cube['id']}"]
+
+
+def test_cube_rejects_unsafe_sources(api):
+    client, _, _ = api
+    for toml in ('[[source]]\nid = "a"\ntype = "file"\npath = "/etc/passwd"\n',
+                 '[[source]]\nid = "a"\ntype = "file"\npath = "x.nc"\nurl = "https://e.org/x.nc"\n',
+                 "not toml ="):
+        assert client.post("/cubes", json={"pipeline_toml": toml}).status_code == 400
+    assert client.get("/cubes/" + "0" * 64).status_code == 404
+    assert client.post("/submit_job", json={"model_name": "toy", "input_dataset": "cube://nope"}).status_code == 400
+
+
+def _ready_cube(redis, cid="a" * 64):
+    import json
+
+    state = {
+        "id": cid, "name": "demo", "status": "ready", "built_at": "2026-12-24T00:08:56+00:00",
+        "variables": ["forest"], "cube_sha256": "b" * 64, "values_sha256": "c" * 64, "disscube": "0.6.1",
+        "grid": {"epsg": 10857, "width": 2, "height": 3, "transform": [10.0, 0, 0, 0, -10.0, 30.0],
+                 "bounds": [0, 0, 20, 30]},
+        "bands": [{"name": "forest", "data_type": "float64", "nodata": "nan", "source": "lc"}],
+        "bbox_wgs84": [-74.0, -34.0, -34.0, 5.0],
+        "s3_uri": f"s3://dissmodel-outputs/cubes/{cid}/cube.tif",
+        "pipeline_toml": '[[source]]\nid = "lc"\ntype = "file"\npath = "a.nc"\n'
+                         'url = "https://zenodo.org/a.nc"\nsha256 = "' + "d" * 64 + '"\n',
+    }
+    redis.set(f"cube:{cid}", json.dumps(state))
+    return state
+
+
+def test_stac_catalog_of_cubes(api):
+    client, redis, _ = api
+    cube = _ready_cube(redis)
+    redis.set("cube:" + "e" * 64, '{"id": "' + "e" * 64 + '", "status": "building"}')
+
+    root = client.get("/stac").json()
+    assert root["type"] == "Catalog" and any(link["rel"] == "child" for link in root["links"])
+    coll = client.get("/stac/collections/cubes").json()
+    assert coll["extent"]["spatial"]["bbox"] == [cube["bbox_wgs84"]]
+
+    items = client.get("/stac/collections/cubes/items")
+    assert items.headers["content-type"].startswith("application/geo+json")
+    assert [f["id"] for f in items.json()["features"]] == [cube["id"]]
+
+    it = client.get(f"/stac/collections/cubes/items/{cube['id']}").json()
+    assert it["properties"]["proj:code"] == "EPSG:10857"
+    assert it["properties"]["dissmodel:uri"] == f"cube://{cube['id']}"
+    data = it["assets"]["data"]
+    assert data["bands"][0]["name"] == "forest"
+    assert data["file:checksum"] == "1220" + "b" * 64
+    assert "X-Amz-Signature" in data["href"]
+    src = [link for link in it["links"] if link["rel"] == "derived_from"]
+    assert src == [{"rel": "derived_from", "href": "https://zenodo.org/a.nc", "title": "lc",
+                    "file:checksum": "1220" + "d" * 64}]
+    assert client.get("/stac/collections/cubes/items/" + "e" * 64).status_code == 404
+    assert client.get("/stac", headers={"X-API-Key": "wrong"}).status_code == 403

@@ -22,12 +22,14 @@ nav:
   - Model registry: registry.md
   - Executors: executors.md
   - Input and output data: data.md
+  - Cubes: cubes.md
   - Open LUCC on the platform: open-lucc.md
   - API reference: api-reference.md
   - Security: security.md
   - Deployment: deployment.md
   - Reports:
     - Installation on Windows (2026): reports/installation-windows-2026.md
+    - Open LUCC from cube to map (2026): reports/open-lucc-10km-cubes-2026-12.md
 
 markdown_extensions:
   - admonition

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import logging
 import os
 import posixpath
@@ -20,10 +21,20 @@ from dissmodel.executor.schemas import (
     JobRequest,
     JobResponse,
 )
-from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
 from fastapi.security import APIKeyHeader
+from pydantic import BaseModel
+from stac import catalog, collection, item, item_collection, stac_ready
 from worker.api_registry import list_models, load_model_spec, sync_configs
+from worker.cubes import (
+    CUBE_KEY_PREFIX,
+    CUBE_QUEUE,
+    check_pipeline,
+    cube_id,
+    is_cube_uri,
+    parse_cube_uri,
+)
 from worker.runner import (
     InlineSpecRejected,
     build_record,
@@ -182,6 +193,7 @@ async def get_model(model_name: str):
 @app.post("/submit_job", response_model=JobResponse, dependencies=AUTH)
 async def submit_job(req: JobRequest):
     """Submit a job using a registered model."""
+    _check_cube_input(req.input_dataset)
     try:
         record = build_record(req)
     except FileNotFoundError as exc:
@@ -197,6 +209,7 @@ async def submit_job_inline(req: InlineJobRequest):
     Submit a job with an inline TOML spec.
     Result is not reproducible via the registry — for exploration only.
     """
+    _check_cube_input(req.input_dataset)
     try:
         record = build_record_inline(req)
     except tomllib.TOMLDecodeError as exc:
@@ -205,6 +218,162 @@ async def submit_job_inline(req: InlineJobRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     _enqueue(record)
     return _to_response(record)
+
+
+# ── Cubes ────────────────────────────────────────────────────────────────────
+
+class CubeRequest(BaseModel):
+    """A DisSCube pipeline file, and optionally a file that only catalogs its sources."""
+    pipeline_toml: str
+    sources_toml:  str | None = None
+
+
+_CUBE_PUBLIC = ("id", "name", "status", "created_at", "started_at", "finished_at", "worker",
+                "error", "variables", "cube_sha256", "values_sha256", "disscube", "grid", "s3_uri")
+
+
+def _load_cube(cid: str) -> dict:
+    raw = redis_client.get(f"{CUBE_KEY_PREFIX}{cid}")
+    if not raw:
+        raise HTTPException(status_code=404, detail=f"Cube '{cid}' not found")
+    return json.loads(str(raw))
+
+
+def _cube_summary(state: dict) -> dict:
+    out = {k: state.get(k) for k in _CUBE_PUBLIC}
+    out["uri"] = f"cube://{state['id']}"
+    return out
+
+
+def _check_cube_input(uri: str) -> None:
+    """A job may read a cube only once it is built."""
+    if not is_cube_uri(uri):
+        return
+    try:
+        cid, _ = parse_cube_uri(uri)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    state = _load_cube(cid)
+    if state.get("status") != "ready":
+        raise HTTPException(status_code=409, detail=f"Cube {cid[:12]} is {state.get('status')}, not ready")
+    names = parse_cube_uri(uri)[1] or []
+    missing = [n for n in names if n not in (state.get("variables") or [])]
+    if missing:
+        raise HTTPException(status_code=400, detail=f"Cube {cid[:12]} has no variables {missing}")
+
+
+@app.post("/cubes", dependencies=AUTH)
+async def create_cube(req: CubeRequest, rebuild: bool = False):
+    """
+    Build a cube from a DisSCube pipeline file (and its sources file), or
+    return the one already built from the same files. The id is the SHA-256
+    of the files; read it in a job as ``cube://<id>``. ``rebuild=true``
+    builds a failed cube again.
+    """
+    for text in filter(None, (req.pipeline_toml, req.sources_toml)):
+        try:
+            check_pipeline(text, need_cache=False)
+        except tomllib.TOMLDecodeError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid TOML: {exc}") from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    cid = cube_id(req.pipeline_toml, req.sources_toml)
+    raw = redis_client.get(f"{CUBE_KEY_PREFIX}{cid}")
+    if raw:
+        state = json.loads(str(raw))
+        if state.get("status") != "failed" or not rebuild:
+            return _cube_summary(state)
+    state = {
+        "id": cid,
+        "name": tomllib.loads(req.pipeline_toml).get("name"),
+        "status": "pending",
+        "created_at": datetime.now(UTC).isoformat(),
+        "pipeline_toml": req.pipeline_toml,
+        "sources_toml": req.sources_toml,
+    }
+    redis_client.set(f"{CUBE_KEY_PREFIX}{cid}", json.dumps(state))
+    redis_client.lpush(CUBE_QUEUE, f"build:{cid}")
+    logger.info(f"Queued cube {cid[:12]}")
+    return _cube_summary(state)
+
+
+@app.get("/cubes", dependencies=AUTH)
+async def list_cubes():
+    """Every cube the platform knows, newest first."""
+    cubes = _cube_states()
+    cubes.sort(key=lambda c: c.get("created_at") or "", reverse=True)
+    return {"cubes": [_cube_summary(c) for c in cubes]}
+
+
+@app.get("/cubes/{cid}", dependencies=AUTH)
+async def get_cube(cid: str):
+    """State, variables and grid of a cube, with the pipeline files that define it."""
+    state = _load_cube(cid)
+    return {**_cube_summary(state), "pipeline_toml": state.get("pipeline_toml"),
+            "sources_toml": state.get("sources_toml")}
+
+
+@app.delete("/cubes/{cid}", dependencies=AUTH)
+async def remove_cube(cid: str):
+    """Delete a cube's files and record (done by the cube worker). Not while it is building."""
+    state = _load_cube(cid)
+    if state.get("status") in ("pending", "building"):
+        raise HTTPException(status_code=409, detail=f"Cube {cid[:12]} is {state['status']}")
+    state["status"] = "deleting"
+    redis_client.set(f"{CUBE_KEY_PREFIX}{cid}", json.dumps(state))
+    redis_client.lpush(CUBE_QUEUE, f"delete:{cid}")
+    return {"message": "Cube deletion queued", "id": cid}
+
+
+# ── STAC ──────────────────────────────────────────────────────────────────────
+# The ready cubes as a read-only STAC catalog; see services/api/stac.py and
+# docs/cubes.md. Same API key as the rest of the API.
+
+GEOJSON = "application/geo+json"
+
+
+def _base(request: Request) -> str:
+    return str(request.base_url).rstrip("/")
+
+
+def _sign(uri: str) -> str | None:
+    bucket, _, key = uri.removeprefix("s3://").partition("/")
+    if bucket not in DOWNLOAD_BUCKETS or not key:
+        return None
+    return _presign_url(bucket, key, 3600)
+
+
+def _cube_states() -> list[dict]:
+    return [json.loads(str(v)) for k in redis_client.scan_iter(match=f"{CUBE_KEY_PREFIX}*")
+            if (v := redis_client.get(k))]
+
+
+@app.get("/stac", dependencies=AUTH)
+async def stac_catalog(request: Request):
+    """STAC root catalog of the platform."""
+    return catalog(_base(request))
+
+
+@app.get("/stac/collections/cubes", dependencies=AUTH)
+async def stac_collection(request: Request):
+    """The collection of ready cubes."""
+    return collection(_base(request), _cube_states())
+
+
+@app.get("/stac/collections/cubes/items", dependencies=AUTH)
+async def stac_items(request: Request):
+    """Every ready cube as a STAC Item."""
+    body = item_collection(_base(request), _cube_states(), _sign)
+    return JSONResponse(body, media_type=GEOJSON)
+
+
+@app.get("/stac/collections/cubes/items/{cid}", dependencies=AUTH)
+async def stac_item(cid: str, request: Request):
+    """One ready cube as a STAC Item."""
+    state = _load_cube(cid)
+    if not stac_ready(state):
+        raise HTTPException(status_code=404, detail=f"Cube {cid[:12]} is not ready")
+    return JSONResponse(item(_base(request), state, _sign), media_type=GEOJSON)
 
 
 # ── Job status ────────────────────────────────────────────────────────────────

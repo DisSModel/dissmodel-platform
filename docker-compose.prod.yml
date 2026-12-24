@@ -105,6 +105,7 @@ services:
       - ./data/inputs:/data/inputs:ro
       - ./data/outputs:/data/outputs
       - configs-data:/configs:ro
+      - cubes-data:/data/cubes:ro
     environment:
       - REDIS_HOST=redis
       - REDIS_PORT=6379
@@ -124,6 +125,34 @@ services:
     deploy:
       replicas: ${DISSMODEL_WORKERS:-1}
 
+
+  # ── Cube worker: builds DisSCube cubes (POST /cubes) into cubes-data ──────
+  # Model jobs read them with input_dataset = "cube://<id>".
+  cube-worker:
+    build:
+      context: ./services/worker
+      dockerfile: Dockerfile
+    command: ["python", "-m", "worker.cube_worker"]
+    restart: unless-stopped
+    volumes:
+      - ./data/inputs:/data/inputs:ro
+      - cubes-data:/data/cubes
+    environment:
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - DISSMODEL_LOG_LEVEL=${DISSMODEL_LOG_LEVEL:-INFO}
+      - DISSMODEL_CUBES_ROOT=/data/cubes
+      - DISSCUBE_CACHE_DIR=/data/cubes/_cache
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=${MINIO_ROOT_USER:-inpe_admin}
+      - MINIO_SECRET_KEY=${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env (openssl rand -hex 32)}
+    env_file:
+      - .env
+    networks:
+      - dissmodel-net
+    depends_on:
+      - redis
+      - minio
   # ── Streamlit CA Explorer ─────────────────────────────────────────────────
   streamlit-ca:
     build:
@@ -260,3 +289,5 @@ volumes:
     name: dissmodel-prod-redis-data
   configs-data:
     name: dissmodel-prod-configs-data
+  cubes-data:
+    name: dissmodel-prod-cubes-data
