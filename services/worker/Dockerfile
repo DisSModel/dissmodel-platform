@@ -1,4 +1,6 @@
-FROM python:3.11-slim
+# Python and every package fixed (requirements.lock): an official cube's values_sha256
+# is exact, so the image must give the same bits on every server (docs/cubes.md).
+FROM python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -18,8 +20,8 @@ WORKDIR /app
 
 RUN pip install --upgrade pip
 
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt requirements.lock ./
+RUN pip install --no-cache-dir -r requirements.txt -c requirements.lock
 
 # Copy as a package so `from worker.schemas import ...` works
 COPY . ./worker/

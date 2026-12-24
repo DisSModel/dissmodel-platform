@@ -130,6 +130,8 @@ docker compose up -d
 
 **A cube stays `building` after `up --build`.** The cube worker's container was recreated during the build; the new one has another id. Since this version it takes the cube back by itself within a minute of starting (the old worker has no heartbeat), and `POST /cubes/official/<name>?rebuild=true` or `DELETE /cubes/<id>` also accept it. With an older version: `docker compose -f docker-compose.prod.yml exec redis redis-cli del cube:<id>`, and the cube worker queues an official cube again at its next look at the registry (`DISSMODEL_OFFICIAL_SYNC_INTERVAL`, 300 s). The downloaded sources stay.
 
+**An official cube fails with `content differs from the official recipe`.** The worker image was built with other library versions than the ones the registry's `values_sha256` came from. Since this version the image is fixed (`services/worker/requirements.lock`, Python 3.13 by digest): `docker compose -f docker-compose.prod.yml build --no-cache cube-worker worker pipeline-worker`, `up -d`, then `POST /cubes/official/<name>?rebuild=true`. To see what differs: `docker compose -f docker-compose.prod.yml exec cube-worker python -m worker.cube_compare /data/cubes/<id>/cube.tif` (see [Cubes](cubes.md)).
+
 **`GET /models` returns an empty list.** `CONFIGS_REPO` is empty, or the clone failed: `docker compose logs configs-sync`.
 
 **A job stays `pending`.** No worker is consuming the queue: `docker compose ps worker` and `docker compose logs worker`.

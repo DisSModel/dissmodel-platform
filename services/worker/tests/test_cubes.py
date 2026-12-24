@@ -220,3 +220,38 @@ def test_delete_keeps_the_downloaded_sources(cubes_env, tmp_path):
     cache.write_bytes(b"zip")
     assert delete_cube(cid)
     assert not cube_dir(cid).exists() and not partial.exists() and cache.exists()
+
+
+def test_manifest_names_the_environment():
+    from worker.cubes import build_environment
+
+    env = build_environment()
+    assert env["python"] and env["numpy"] and env["rasterio"]
+    assert env["gdal"] and env["proj"] and env["geos"]
+
+
+def test_cube_compare_tells_noise_from_change(tmp_path):
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+
+    from worker import cube_compare
+
+    def write(path, forest, roads):
+        with rasterio.open(path, "w", driver="GTiff", width=3, height=2, count=2, dtype="float64",
+                           crs="EPSG:5880", transform=from_origin(0, 0, 10, 10)) as ds:
+            ds.write(forest, 1)
+            ds.write(roads, 2)
+            ds.descriptions = ("forest", "roads")
+
+    forest = np.array([[0.5, 0.25, np.nan], [1.0, 0.0, 0.75]])
+    roads = np.array([[100.0, 200.0, np.nan], [300.0, 400.0, 500.0]])
+    write(tmp_path / "a.tif", forest, roads)
+    write(tmp_path / "b.tif", forest, roads * (1 + 1e-12))
+    listing = cube_compare.describe(str(tmp_path / "a.tif"))
+    assert listing[1].split()[0] == "forest" and listing[1].split()[2] == "1"
+    rows = {line.split()[0]: line.split() for line in cube_compare.compare(str(tmp_path / "a.tif"),
+                                                                           str(tmp_path / "b.tif"))[1:]}
+    assert rows["forest"][1:3] == ["True", "0"]
+    assert rows["roads"][1] == "True" and int(rows["roads"][2]) > 0 and float(rows["roads"][4]) < 1e-9
+    assert cube_compare.main([]) == 2

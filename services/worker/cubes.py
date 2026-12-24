@@ -347,6 +347,36 @@ def run_pipeline(pipeline_text: str, sources_text: str | None, workdir: Path) ->
     return output, workspace / "run.json"
 
 
+def build_environment() -> dict:
+    """
+    Versions that decide the last bits of a cube's values: Python and the
+    numerical and geographic libraries, with the GDAL, PROJ and GEOS inside
+    their wheels. Saved in the manifest, so two builds with different
+    ``values_sha256`` can be told apart by their environment.
+    """
+    import platform
+    from importlib.metadata import PackageNotFoundError, version
+
+    env: dict = {"python": platform.python_version()}
+    for name in ("numpy", "scipy", "pandas", "xarray", "rioxarray", "zarr", "rasterio",
+                 "pyogrio", "pyproj", "shapely", "geopandas"):
+        try:
+            env[name] = version(name)
+        except PackageNotFoundError:
+            env[name] = None
+    try:
+        import pyproj
+        import rasterio
+        import shapely
+
+        env["gdal"] = rasterio.__gdal_version__
+        env["proj"] = pyproj.proj_version_str
+        env["geos"] = shapely.geos_version_string
+    except ImportError:
+        pass
+    return env
+
+
 def build_cube(cid: str, pipeline_text: str, sources_text: str | None) -> dict:
     """
     Build cube ``cid`` into ``DISSMODEL_CUBES_ROOT/<cid>/`` and return its
@@ -380,6 +410,7 @@ def build_cube(cid: str, pipeline_text: str, sources_text: str | None) -> dict:
             "bbox_wgs84": info["bbox_wgs84"],
             "tags": info["tags"],
             "disscube": version("disscube"),
+            "environment": build_environment(),
             "built_at": datetime.now(UTC).isoformat(),
             "run": json.loads(run_json.read_text(encoding="utf-8")) if run_json.exists() else None,
         }

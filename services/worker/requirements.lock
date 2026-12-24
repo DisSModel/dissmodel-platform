@@ -1,0 +1,78 @@
+# Exact versions of every package of the worker image (pip freeze of the image).
+# Installed as constraints: pip install -r requirements.txt -c requirements.lock
+#
+# An official cube is checked by values_sha256, the SHA-256 of its float values: GDAL, PROJ,
+# GEOS (inside the wheels of rasterio, pyogrio, pyproj and shapely), numpy and scipy change
+# the last bits of distances and areas, so another set of versions gives another values_sha256
+# (docs/cubes.md). These are the versions that build br_10km with the values_sha256 of the
+# registry and run the Open LUCC pipeline with the SHA-256 of the article, on Python 3.13.
+# Change them only together with the values_sha256 of the official cubes.
+affine==3.0.1
+annotated-types==0.8.0
+argon2-cffi==25.1.0
+argon2-cffi-bindings==26.2.0
+attrs==26.1.0
+beautifulsoup4==4.15.0
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+click==8.5.1
+cligj==0.7.2
+cloudpickle==3.1.3
+contourpy==1.4.0
+cycler==0.12.1
+disscube==0.6.1
+disslucc==0.6.0
+dissmodel==0.7.0
+donfig==0.8.1.post1
+fonttools==4.69.1
+fsspec==2026.9.0
+geopandas==1.2.1
+google-crc32c==1.9.1
+idna==3.22
+Jinja2==3.1.6
+joblib==1.6.0
+kiwisolver==1.5.1
+libpysal==4.15.1
+MarkupSafe==3.0.4
+matplotlib==3.11.2
+minio==7.2.20
+msgspec==0.23.0
+narwhals==2.31.0
+numcodecs==0.18.0
+numpy==2.5.5
+packaging==26.4
+pandas==3.1.2
+pillow==13.0.0
+platformdirs==4.16.0
+pooch==1.9.0
+pycparser==3.12
+pycryptodome==4.8.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+pydantic_core==2.50.5
+PyJWT==2.15.1
+pyogrio==0.13.0
+pyparsing==3.3.4
+pyproj==3.8.0
+python-dateutil==4.0.0
+python-dotenv==1.2.4
+PyYAML==6.0.5
+rasterio==1.5.2
+rasterstats==0.23.0
+redis==5.3.1
+requests==2.34.2
+rioxarray==0.25.3
+scikit-learn==1.10.0
+scipy==1.18.1
+shapely==2.2.0
+simplejson==4.3.0
+soupsieve==4.1.6
+threadpoolctl==3.8.0
+toml==0.10.2
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+tzdata==2026.6
+urllib3==2.8.1
+xarray==2026.12.0
+zarr==3.5.0

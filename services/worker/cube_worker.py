@@ -127,8 +127,11 @@ def process(item: str) -> None:
         # look at, never served to a job (only ``ready`` cubes are read).
         state.update(status="failed", finished_at=now(), values_sha256=manifest["values_sha256"],
                      variables=manifest["variables"], disscube=manifest["disscube"],
+                     environment=manifest.get("environment"),
                      error=(f"content differs from the official recipe '{state.get('official')}': "
-                            f"values_sha256 {manifest['values_sha256'][:12]}, expected {expected[:12]}"))
+                            f"values_sha256 {manifest['values_sha256'][:12]}, expected {expected[:12]} "
+                            "(other library versions change the last bits: is the worker image built "
+                            "from requirements.lock? see docs/cubes.md)"))
         save(state)
         logger.error(f"[{WORKER_ID}] Cube {cid[:12]}: {state['error']}")
         return
