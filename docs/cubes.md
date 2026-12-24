@@ -17,7 +17,7 @@ POST /cubes
  "sources_toml":  "<text of a file that only catalogs sources (optional)>"}
 ```
 
-The answer has the cube's `id` (SHA-256 of the two files), its `status` and its `uri`. The same files always give the same id: a second `POST` with them returns the cube already built (or being built) and nothing runs again. `GET /cubes/{id}` shows the state; when it is `ready`, it also lists the `variables` (band names), the grid and `cube_sha256`, the checksum of the cube's GeoTIFF.
+The answer has the cube's `id` (SHA-256 of the two files), its `status` and its `uri`. The same files always give the same id: a second `POST` with them returns the cube already built (or being built) and nothing runs again. `GET /cubes/{id}` shows the state; when it is `ready`, it also lists the `variables` (band names), the grid, `cube_sha256`, the checksum of the cube's GeoTIFF, and `values_sha256`, the checksum of its content (band names, grid and pixel values). Two builds of the same cube give different files, because DisSCube writes the export time in the GeoTIFF, but the same `values_sha256`.
 
 The **cube worker** (`python -m worker.cube_worker`, the `cube-worker` service) builds it: `disscube fetch` and `run` on the sources file, then `fetch`, `run` and `export` on the pipeline file, as on the command line. It has its own queue (`queue:cubes`), so a long download never holds up model jobs. The cube goes to `DISSMODEL_CUBES_ROOT/<id>/` (the `cubes-data` volume):
 
@@ -35,7 +35,7 @@ It is built in a temporary folder and moved into place at the end, so a model jo
 
 `input_dataset = "cube://<id>"` in `/submit_job` or `/submit_job_inline`. The API refuses the job (409) until the cube is `ready`, and (400) if `vars` names a variable the cube does not have. The model worker reads `cube.tif` from the volume (mounted read-only), or copies the requested bands in order. Band names reach the executor as for any GeoTIFF, so `band_map` renames them for the model (see Variable mapping in [Executors](executors.md)).
 
-The record keeps `source.uri = "cube://<id>?vars=..."`, `source.type = "cube"`, `source.checksum` = the cube's `cube_sha256`, and `metrics["cube"]` with the id, variables, DisSCube version and name. `POST /experiments/{id}/reproduce` reads the same cube again.
+The record keeps `source.uri = "cube://<id>?vars=..."`, `source.type = "cube"`, `source.checksum` = the cube's `cube_sha256`, and `metrics["cube"]` with the id, variables, `values_sha256`, DisSCube version and name. `POST /experiments/{id}/reproduce` reads the same cube again.
 
 ## Which sources a pipeline may use
 

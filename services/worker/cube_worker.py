@@ -108,6 +108,7 @@ def process(item: str) -> None:
         finished_at = now(),
         variables   = manifest["variables"],
         cube_sha256 = manifest["cube_sha256"],
+        values_sha256 = manifest["values_sha256"],
         disscube    = manifest["disscube"],
         grid        = manifest["grid"],
     )

@@ -170,6 +170,26 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
+def values_sha256(path: Path) -> str:
+    """
+    SHA-256 of the cube's content: band names, grid and pixel values. The
+    file's own checksum changes at every export (DisSCube writes the time
+    in the GeoTIFF), so two builds of the same cube differ by file but
+    not by content.
+    """
+    import rasterio
+
+    h = hashlib.sha256()
+    with rasterio.open(path) as ds:
+        h.update(json.dumps([list(ds.descriptions), str(ds.crs), list(ds.transform)[:6],
+                             ds.width, ds.height]).encode())
+        for i in range(1, ds.count + 1):
+            band = ds.read(i)
+            h.update(str(band.dtype).encode())
+            h.update(band.tobytes())
+    return h.hexdigest()
+
+
 def run_pipeline(pipeline_text: str, sources_text: str | None, workdir: Path) -> tuple[Path, Path]:
     """
     ``disscube fetch``/``run`` on the sources file (if any), then
@@ -220,6 +240,7 @@ def build_cube(cid: str, pipeline_text: str, sources_text: str | None) -> dict:
             "id": cid,
             "name": tomllib.loads(pipeline_text).get("name"),
             "cube_sha256": _sha256_file(output),
+            "values_sha256": values_sha256(output),
             "pipeline_sha256": hashlib.sha256(pipeline_text.encode()).hexdigest(),
             "sources_sha256": hashlib.sha256(sources_text.encode()).hexdigest() if sources_text else None,
             "variables": variables,
@@ -263,7 +284,8 @@ def resolve_cube_input(uri: str, workdir: str) -> tuple[str, dict]:
     if not tif.exists():
         raise FileNotFoundError(f"cube {cid[:12]} is not built on this server")
     manifest = read_manifest(cid)
-    info = {"id": cid, "cube_sha256": manifest["cube_sha256"], "variables": names or manifest["variables"],
+    info = {"id": cid, "cube_sha256": manifest["cube_sha256"], "values_sha256": manifest.get("values_sha256"),
+            "variables": names or manifest["variables"],
             "disscube": manifest.get("disscube"), "name": manifest.get("name")}
     if not names:
         return str(tif), info

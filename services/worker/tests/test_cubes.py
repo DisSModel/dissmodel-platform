@@ -66,6 +66,11 @@ def test_build_once_and_read_by_reference(cubes_env, tmp_path):
         assert set(ds.descriptions) == {"forest_pct", "elev_mean"}
     assert not [p for p in cube_dir(cid).parent.iterdir() if p.name.startswith(".")]   # no half-built folder
 
+    # Built again: the file differs (export time), the content does not
+    from worker.cubes import build_cube
+    again = build_cube(cid, cubes_env, None)
+    assert again["values_sha256"] == state["values_sha256"]
+
     # Every variable
     record = run_experiment(build_record(JobRequest(model_name="toy_bands", input_dataset=f"cube://{cid}")))
     assert record.status == "completed", record.logs[-5:]

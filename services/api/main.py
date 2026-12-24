@@ -228,7 +228,7 @@ class CubeRequest(BaseModel):
 
 
 _CUBE_PUBLIC = ("id", "name", "status", "created_at", "started_at", "finished_at", "worker",
-                "error", "variables", "cube_sha256", "disscube", "grid", "s3_uri")
+                "error", "variables", "cube_sha256", "values_sha256", "disscube", "grid", "s3_uri")
 
 
 def _load_cube(cid: str) -> dict:
