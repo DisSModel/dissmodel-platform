@@ -119,7 +119,7 @@ For a `completed` run, returns its provenance as one JSON object: `model_name`, 
 
 ### `POST /admin/sync` (admin)
 
-`{"pulled": bool, "head": "<commit>", "detail": "...", "official_cubes_queued": [names]}`. Tries `git pull` in the registry checkout, which fails in the Docker stack because the API sees it read-only (the `configs-sync` container pulls it); `head` is the commit new jobs will record either way. It also queues the official cubes of the registry this server has not built (the cube worker does it on a timer too).
+`{"pulled": bool, "head": "<commit>", "detail": "...", "repo", "branch", "synced_at", "official_cubes_queued": [names]}`. Asks the `configs-sync` container to pull the registry now and waits for it (up to a minute); `detail` is git's output, `head` the commit new jobs will record. The API never writes the checkout. Outside Docker, with a checkout the API may write, it runs `git pull --ff-only` itself. It also queues the official cubes of the registry this server has not built (the cube worker does it on a timer too).
 
 ## Data
 
