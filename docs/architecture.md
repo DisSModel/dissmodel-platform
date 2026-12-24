@@ -11,8 +11,8 @@ Development stack (`docker-compose.yml`):
 | `cube-worker` | `services/worker` (`python -m worker.cube_worker`) | builds DisSCube cubes from `queue:cubes` into the `cubes-data` volume, which the workers read; see [Cubes](cubes.md) |
 | `pipeline-worker` | `services/worker` (`python -m worker.pipeline_worker`) | runs pipelines from `queue:pipelines`: registered steps between a cube and a model, then queues the model job; see [Official cubes, steps and pipelines](pipelines.md) |
 | `redis` | `redis:7-alpine` | the job queues and the records (`experiment:<id>`), with append-only persistence |
-| `minio` | `minio/minio` | S3-compatible storage: buckets `dissmodel-inputs` and `dissmodel-outputs` |
-| `configs-sync` | `alpine/git` | clones `CONFIGS_REPO` (the institution's registry) and pulls it on a timer into a volume shared read-only with `api`, `worker`, `cube-worker` and `pipeline-worker` |
+| `minio` | `cgr.dev/chainguard/minio` (fixed by digest) | S3-compatible storage: buckets `dissmodel-inputs` and `dissmodel-outputs`; `minio-init` gives its volume to the image's user before it starts |
+| `configs-sync` | `alpine/git` (`services/configs-sync/sync.sh`) | keeps a copy of `CONFIGS_REPO` (the institution's registry), on a timer and on `POST /admin/sync`, in a volume shared read-only with `api`, `worker`, `cube-worker` and `pipeline-worker` |
 | `jupyter` | `services/jupyter` | JupyterLab with DisSModel, DisSCube and DisSLUCC, for exploring and submitting jobs |
 
 The production stack (`docker-compose.prod.yml`) adds `nginx` in front of everything (paths under `/dissmodel/`) and two Streamlit explorers from `dissmodel-ca` and `dissmodel-sysdyn`; see [Deployment](deployment.md).

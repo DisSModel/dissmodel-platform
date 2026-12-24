@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Running on a server (fixes found deploying on 24 Dec 2026)
+
+- **MinIO image.** `minio/minio` left Docker Hub and `quay.io/minio` asks for
+  a login: both Compose files use `cgr.dev/chainguard/minio`, fixed by digest
+  (MinIO `RELEASE.2026-12-21T00-09-29Z`). The development stack's MinIO
+  healthcheck is gone (the image has no `mc` or curl).
+- **MinIO volume owner.** The image runs as uid 65532; a volume made by root
+  gave `Unable to write to the backend`. New one-shot `minio-init` service:
+  gives `minio-data` to 65532 when it is not already its owner; `minio` waits
+  for it (`service_completed_successfully`).
+- **nginx after a restart.** The API, JupyterLab and MinIO locations resolve
+  their container per request (`resolver 127.0.0.11`, 10 s), as the Streamlit
+  ones did, so a restarted API no longer gives 502 until nginx restarts. The
+  `/dissmodel/api` and `/dissmodel/minio` prefixes are cut from `$request_uri`
+  by `map`, which keeps a presigned link's encoding byte for byte.
+- **`POST /admin/sync`** failed with `Read-only file system`. The API now asks
+  the `configs-sync` container to pull, through a new `configs-sync-state`
+  volume (`DISSMODEL_CONFIGS_SYNC_DIR`), and reports git's output, repo,
+  branch and time; it still never writes the checkout.
+- **`configs-sync`** runs `services/configs-sync/sync.sh`: a mirror of
+  `CONFIGS_REPO` at `CONFIGS_BRANCH` (fetch and checkout of the branch, the
+  remote's address set at every pass). A new `CONFIGS_REPO` in `.env`, such as
+  an institution's fork, now takes effect on restart; the old script kept
+  pulling the first clone's origin.
+- `configs_head()` reads a checkout owned by another user (`safe.directory`).
+
 ### Official cubes, registered steps and pipelines
 
 - **Official cubes.** DisSCube recipes reviewed in the registry (`cubes/<name>/`

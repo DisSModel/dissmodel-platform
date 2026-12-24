@@ -667,3 +667,35 @@ def test_disscube_downloaded_file_sources(monkeypatch, tmp_path):
     for bad in ("../../etc/passwd", "/etc/passwd"):
         with pytest.raises(ValueError, match="cache"):
             check_file_sources(f'[[source]]\nid = "x"\ntype = "file"\npath = "{bad}"\n{url}')
+
+
+def test_admin_sync_asks_the_sidecar(tmp_path, monkeypatch):
+    """The API leaves a request; the configs-sync container pulls and answers (simulated here)."""
+    import threading
+    import time
+
+    from worker.api_registry import sync_configs
+
+    configs, state = tmp_path / "configs", tmp_path / "sync"
+    configs.mkdir()
+    state.mkdir()
+    monkeypatch.setenv("CONFIGS_PATH", str(configs))
+    monkeypatch.setenv("DISSMODEL_CONFIGS_SYNC_DIR", str(state))
+
+    def sidecar():
+        for _ in range(100):
+            if (state / "request").exists():
+                (state / "last.log").write_text("Registry at abc1234 (repo, main)\n")
+                (state / "last").write_text("status=0\nat=2026-12-24T17:00:00Z\nrepo=https://e.org/r.git\n"
+                                            "branch=main\nhead=abc1234\n")
+                (state / "request").unlink()
+                return
+            time.sleep(0.05)
+
+    threading.Thread(target=sidecar).start()
+    out = sync_configs(wait=5)
+    assert out["pulled"] is True and out["repo"] == "https://e.org/r.git" and out["branch"] == "main"
+    assert "abc1234" in out["detail"]
+    # Nobody answers: a clear message, not a hang
+    out = sync_configs(wait=1)
+    assert out["pulled"] is False and "did not answer" in out["detail"]

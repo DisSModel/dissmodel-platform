@@ -50,7 +50,7 @@ Read from `.env` by Compose. `.env.example` lists them all with their defaults; 
 | `DISSMODEL_UPLOAD_MAX_MB` | API, largest `/data/upload` | 512 |
 | `MINIO_ENDPOINT`, `REDIS_HOST`, `REDIS_PORT` | API, worker, JupyterLab (development stack; fixed in the production file) | `minio:9000`, `redis`, `6379` |
 | `API_PORT`, `JUPYTER_PORT` | host ports (development stack) | 8000, 8888 |
-| `CONFIGS_REPO`, `CONFIGS_BRANCH`, `CONFIGS_SYNC_INTERVAL` | `configs-sync` | empty, `main`, 900 s |
+| `CONFIGS_REPO`, `CONFIGS_BRANCH`, `CONFIGS_SYNC_INTERVAL` | `configs-sync` (`services/configs-sync/sync.sh`): the registry to follow; a change applies when the container restarts, even with the old clone in the volume | empty, `main`, 900 s |
 | `DISSMODEL_OUTPUT_ROOT` | API (sets each record's `output_path`) | `s3://dissmodel-outputs/experiments` |
 | `DISSMODEL_LOG_LEVEL` | API, worker | `INFO` |
 | `DISSMODEL_WORKERS` | Compose: number of worker containers | 1 |
@@ -117,7 +117,13 @@ docker compose up -d
 
 **The build stops responding.** Not enough memory to build the images in parallel. Use `docker compose --parallel 1 build`.
 
-**The MinIO image cannot be pulled from Docker Hub.** The same image is published on Quay: set `image: quay.io/minio/minio:RELEASE.2024-01-01T16-36-33Z` in the Compose file.
+**MinIO image.** `minio/minio` left Docker Hub at the end of 2026 and `quay.io/minio/minio` asks for a login. The Compose files use Chainguard's build of MinIO, fixed by digest (`cgr.dev/chainguard/minio@sha256:c9932482…`, MinIO `RELEASE.2026-12-21T00-09-29Z`). It runs as uid 65532 and has no shell, curl or `mc`, so the `minio` service has no healthcheck; the API's `/health` checks MinIO. A newer MinIO reads the data of the 2024 release.
+
+**`Unable to write to the backend` (MinIO).** The volume belongs to root (made by the old image, or by Docker). The one-shot `minio-init` service gives `minio-data` to uid 65532 before `minio` starts, and only when it is not already its owner; `docker compose up -d` runs it. By hand: `docker run --rm --entrypoint chown -v dissmodel-prod-minio-data:/data nginx:alpine -R 65532:65532 /data`.
+
+**502 after the API (or JupyterLab, or MinIO) restarts.** An nginx that resolved `api` once at start kept the old address. `services/nginx/nginx.conf` now resolves every upstream per request through Docker's DNS (`resolver 127.0.0.11`, cached 10 s), so a container that comes back with a new address is found again without restarting nginx. With an older `nginx.conf`, `docker compose restart nginx`.
+
+**`POST /admin/sync` answers `Read-only file system`.** The API mounts the registry read-only. Since this version it does not pull itself: it asks the `configs-sync` container, through the small `configs-sync-state` volume, and reports what it pulled. See [Model registry](registry.md#synchronisation).
 
 **`GET /models` returns an empty list.** `CONFIGS_REPO` is empty, or the clone failed: `docker compose logs configs-sync`.
 

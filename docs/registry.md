@@ -103,13 +103,14 @@ Values that change per run without changing the model (number of steps, an input
 
 ## Synchronisation
 
-The `configs-sync` container clones `CONFIGS_REPO` (branch `CONFIGS_BRANCH`) into a volume and runs `git pull` every `CONFIGS_SYNC_INTERVAL` seconds (default 900). The API and the worker see the volume read-only and read the spec from disk at every submission, so a pulled change applies to the next job.
+The `configs-sync` container (`services/configs-sync/sync.sh`) keeps the volume `configs-data` a copy of `CONFIGS_REPO` at `CONFIGS_BRANCH`, every `CONFIGS_SYNC_INTERVAL` seconds (default 900) and whenever `POST /admin/sync` asks. It is a mirror, not a working copy: each pass sets the remote's address again, fetches the branch and moves the checkout to it, so it follows a force push, and a new `CONFIGS_REPO` or `CONFIGS_BRANCH` in `.env` takes effect when the container restarts (`docker compose up -d configs-sync`), even though the old clone is still in the volume. The API and the workers see the volume read-only and read the spec from disk at every submission, so a pulled change applies to the next job.
+
+`POST /admin/sync` does not write the checkout either: the API leaves a request in a second small volume (`configs-sync-state`), the sidecar pulls within two seconds and writes there what happened, and the API answers with it.
 
 To publish a change:
 
-1. Commit and push the spec to the registry repository.
-2. Wait for the next pull, or restart the sidecar to pull now: `docker compose restart configs-sync`.
-3. `POST /admin/sync` (admin key) reports the commit (`head`) that new jobs will record and queues the new official cubes.
+1. Merge the change in the registry repository.
+2. `POST /admin/sync` with an admin key: the sidecar pulls at once, the answer says which commit (`head`) new jobs will record, and the official cubes the server does not have yet are queued. Or wait for the next pull.
 
 A record keeps the commit and the full spec it was created with; a later change to the file does not affect it, nor its reproductions.
 

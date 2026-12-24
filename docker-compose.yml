@@ -5,23 +5,15 @@ services:
     restart: unless-stopped
     volumes:
       - configs-data:/configs
+      - configs-sync-state:/sync
+      - ./services/configs-sync/sync.sh:/usr/local/bin/configs-sync.sh:ro
     environment:
       - CONFIGS_REPO=${CONFIGS_REPO:-}
       - CONFIGS_BRANCH=${CONFIGS_BRANCH:-main}
       - CONFIGS_SYNC_INTERVAL=${CONFIGS_SYNC_INTERVAL:-900}
-    entrypoint: ["/bin/sh", "-c"]
-    command: >
-      "if [ -z \"$$CONFIGS_REPO\" ]; then
-        echo 'CONFIGS_REPO not set, skipping sync';
-        sleep infinity;
-       fi;
-       if [ ! -d /configs/.git ]; then
-         git clone --branch $$CONFIGS_BRANCH $$CONFIGS_REPO /configs;
-       fi;
-       while true; do
-         cd /configs && git pull origin $$CONFIGS_BRANCH;
-         sleep $$CONFIGS_SYNC_INTERVAL;
-       done"
+    # Mirror of CONFIGS_REPO at CONFIGS_BRANCH; also pulls when POST /admin/sync
+    # asks, through the configs-sync-state volume (the API never writes the checkout).
+    entrypoint: ["/bin/sh", "/usr/local/bin/configs-sync.sh"]
     networks:
       - dissmodel-net
 
@@ -69,6 +61,7 @@ services:
       - ./data/outputs:/data/outputs
       - configs-data:/configs:ro        # <- era ./configs:/configs:ro
       - ./services/worker:/app/worker
+      - configs-sync-state:/sync     # POST /admin/sync leaves a request here
       - ./services/api:/app
     environment:
       - REDIS_HOST=${REDIS_HOST:-redis}
@@ -80,6 +73,7 @@ services:
       - API_KEYS=${API_KEYS:-dev-key}
       - API_ADMIN_KEYS=${API_ADMIN_KEYS:-dev-admin-key}
       - CONFIGS_PATH=/configs
+      - DISSMODEL_CONFIGS_SYNC_DIR=/sync
       - DISSMODEL_OUTPUT_ROOT=${DISSMODEL_OUTPUT_ROOT:-s3://dissmodel-outputs/experiments}
       - CONFIGS_SYNC_INTERVAL=${CONFIGS_SYNC_INTERVAL:-900}
     env_file:
@@ -204,8 +198,27 @@ services:
     depends_on:
       - redis
       - minio
+  # ── MinIO volume owner ───────────────────────────────────────────────────
+  # The MinIO image runs as uid 65532 (nonroot); a volume created earlier by
+  # the minio/minio image, or by Docker as root, is owned by root and MinIO
+  # cannot write to it ("Unable to write to the backend"). This one-shot
+  # container gives the volume to 65532 when it is not already its owner,
+  # then exits; minio starts only after it succeeds.
+  minio-init:
+    image: redis:7-alpine        # already used by the stack; only its busybox stat/chown are needed
+    entrypoint: ["sh", "-c", '[ "$$(stat -c %u /data)" = 65532 ] || chown -R 65532:65532 /data']
+    user: "0:0"
+    restart: "no"
+    volumes:
+      - minio-data:/data
+    networks:
+      - dissmodel-net
+
   minio:
-    image: minio/minio:RELEASE.2024-01-01T16-36-33Z
+    # MinIO RELEASE.2026-12-21T00-09-29Z, from Chainguard, fixed by digest:
+    # minio/minio left Docker Hub and quay.io/minio asks for a login. The image
+    # runs as uid 65532 (see minio-init) and has no shell, curl or mc.
+    image: cgr.dev/chainguard/minio@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7
     container_name: dissmodel-minio
     restart: unless-stopped
     ports:
@@ -213,6 +226,9 @@ services:
       - "127.0.0.1:19000:9000"
       - "127.0.0.1:19001:9001"
     command: server /data --console-address ":9001"
+    depends_on:
+      minio-init:
+        condition: service_completed_successfully
     volumes:
       - minio-data:/data
     environment:
@@ -222,11 +238,8 @@ services:
       - .env
     networks:
       - dissmodel-net
-    healthcheck:
-      test: ["CMD", "mc", "ready", "local"]   # the MinIO image has no curl
-      interval: 30s
-      timeout: 20s
-      retries: 3
+    # No healthcheck: the image has no shell, curl or mc to run one with.
+    # The API's /health checks MinIO.
 
   redis:
     image: redis:7-alpine
@@ -258,6 +271,8 @@ volumes:
     name: dissmodel-redis-data
   configs-data:                         
     name: dissmodel-configs-data
+  configs-sync-state:
+    name: dissmodel-configs-sync-state
   cubes-data:
     name: dissmodel-cubes-data
   steps-cache:
